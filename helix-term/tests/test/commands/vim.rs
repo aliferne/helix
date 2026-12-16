@@ -725,6 +725,16 @@ async fn vim_visual_line_and_block() -> anyhow::Result<()> {
     // Word motions extend blockwise selections forward across words.
     assert_text("#[f|]#oo bar baz\n", "<C-v>eed", " baz\n").await?;
     assert_text("#[f|]#oo bar\nbaz qux\n", "<C-v>ejd", " bar\n qux\n").await?;
+
+    // Vim's `$` in blockwise visual mode selects to the end of each line,
+    // even when the current line is shorter than the longest selected line.
+    assert_text(
+        "#[l|]#ongest line here\nshort\nmedium\n",
+        "<C-v>jj$d",
+        "\n\n\n",
+    )
+    .await?;
+    assert_text("a#[b|]#cdefgh\nxy\n123\n", "<C-v>jj$d", "a\nx\n1\n").await?;
     Ok(())
 }
 

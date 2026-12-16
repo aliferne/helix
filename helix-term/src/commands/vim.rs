@@ -638,6 +638,8 @@ fn visual_line_selection(text: &RopeSlice, anchor_line: usize, head_line: usize)
     Selection::new(ranges, 0)
 }
 
+const VIM_EOL_COL: usize = usize::MAX / 4;
+
 fn visual_block_selection(text: &RopeSlice, state: VisualState) -> Selection {
     let last = last_real_line(text);
     let min_line = state.anchor_line.min(state.head_line).min(last);
@@ -651,7 +653,10 @@ fn visual_block_selection(text: &RopeSlice, state: VisualState) -> Selection {
         let line_end = line_end_char_index(text, line);
         let content_len = line_end.saturating_sub(line_start);
         let start_col = min_col.min(content_len);
-        let end_col = (max_col + 1).min(content_len).max(start_col);
+        // `VIM_EOL_COL` (set by `$` in blockwise visual mode) means "extend
+        // each line to its own end of line", like Vim's ragged-right block
+        // selection instead of a fixed rectangle width.
+        let end_col = max_col.saturating_add(1).min(content_len).max(start_col);
         let start = line_start + start_col;
         let end = line_start + end_col;
         ranges.push(if start < end {
@@ -787,7 +792,12 @@ pub fn vim_visual_left(cx: &mut Context) {
             let Some(mut state) = vim_visual_state() else {
                 return;
             };
-            state.head_col = state.head_col.saturating_sub(cx.count());
+            if state.head_col >= VIM_EOL_COL {
+                let content_len = vim_visual_line_content_len(cx, state.head_line);
+                state.head_col = content_len.saturating_sub(1).saturating_sub(cx.count());
+            } else {
+                state.head_col = state.head_col.saturating_sub(cx.count());
+            }
             apply_visual_state(cx, state);
         }
         Some(VisualKind::Line) => {}
@@ -851,8 +861,10 @@ pub fn vim_visual_line_end(cx: &mut Context) {
             let Some(mut state) = vim_visual_state() else {
                 return;
             };
-            let content_len = vim_visual_line_content_len(cx, state.head_line);
-            state.head_col = content_len.saturating_sub(1);
+            // In Vim, `$` in blockwise visual mode selects to the end of each
+            // line ("end of line" is a special column, not the current line's
+            // last character).
+            state.head_col = VIM_EOL_COL;
             apply_visual_state(cx, state);
         }
         Some(VisualKind::Line) => {}
