@@ -667,6 +667,22 @@ impl MappableCommand {
         vim_visual_paste, "Vim visual paste replacing selection",
         vim_select_textobject_inner, "Vim select inside text object",
         vim_select_textobject_around, "Vim select around text object",
+        vim_search_word_forward, "Vim search forward for word under cursor",
+        vim_search_word_backward, "Vim search backward for word under cursor",
+        vim_search_next, "Vim repeat search forward",
+        vim_search_prev, "Vim repeat search backward",
+        vim_move_word_next_start, "Vim move to next word start",
+        vim_move_word_next_end, "Vim move to next word end",
+        vim_move_word_prev_start, "Vim move to previous word start",
+        vim_move_word_prev_end, "Vim move to previous word end",
+        vim_move_word_next_long_start, "Vim move to next WORD start",
+        vim_move_word_next_long_end, "Vim move to next WORD end",
+        vim_move_word_prev_long_start, "Vim move to previous WORD start",
+        vim_move_word_prev_long_end, "Vim move to previous WORD end",
+        vim_find_next_char, "Vim find next character",
+        vim_find_prev_char, "Vim find previous character",
+        vim_till_char, "Vim move till next character",
+        vim_till_prev_char, "Vim move till previous character",
     );
 }
 
@@ -2440,6 +2456,16 @@ fn searcher(cx: &mut Context, direction: Direction) {
                 PromptEvent::Validate => {
                     cx.editor.registers.last_search_register = reg;
                     cx.editor.search_highlight = Some(input.to_string());
+                    let case_insensitive = if cx.editor.config().search.smart_case {
+                        !input.chars().any(char::is_uppercase)
+                    } else {
+                        false
+                    };
+                    cx.editor.vim_search_pattern = Some(if case_insensitive {
+                        format!("(?i){input}")
+                    } else {
+                        input.to_string()
+                    });
                 }
                 PromptEvent::Update => {
                     cx.editor.search_highlight = Some(input.to_string());
@@ -2487,7 +2513,14 @@ fn search_next_or_prev_impl(cx: &mut Context, movement: Movement, direction: Dir
             )
             .build(&query)
         {
-            cx.editor.search_highlight = Some(query.to_string());
+            let query_string = query.to_string();
+            let vim_pattern = if case_insensitive {
+                format!("(?i){query}")
+            } else {
+                query_string.clone()
+            };
+            cx.editor.search_highlight = Some(query_string);
+            cx.editor.vim_search_pattern = Some(vim_pattern);
             for _ in 0..count {
                 search_impl(
                     cx.editor,
@@ -2584,7 +2617,8 @@ fn search_selection_impl(cx: &mut Context, detect_word_boundaries: bool) {
     match cx.editor.registers.push(register, regex.clone()) {
         Ok(_) => {
             cx.editor.registers.last_search_register = register;
-            cx.editor.search_highlight = Some(regex);
+            cx.editor.search_highlight = Some(regex.clone());
+            cx.editor.vim_search_pattern = Some(regex);
             cx.editor.set_status(msg)
         }
         Err(err) => cx.editor.set_error(err.to_string()),
@@ -2625,7 +2659,8 @@ fn make_search_word_bounded(cx: &mut Context) {
     match cx.editor.registers.push(register, new_regex.clone()) {
         Ok(_) => {
             cx.editor.registers.last_search_register = register;
-            cx.editor.search_highlight = Some(new_regex);
+            cx.editor.search_highlight = Some(new_regex.clone());
+            cx.editor.vim_search_pattern = Some(new_regex);
             cx.editor.set_status(msg)
         }
         Err(err) => cx.editor.set_error(err.to_string()),
@@ -4054,10 +4089,15 @@ fn open_above(cx: &mut Context) {
 }
 
 fn normal_mode(cx: &mut Context) {
+    let was_normal = cx.editor.mode == Mode::Normal;
     if cx.editor.mode == Mode::Select {
         vim_exit_visual(cx);
     }
     cx.editor.enter_normal_mode();
+    // `<Esc>` in normal mode also clears search highlights (like `:nohlsearch`).
+    if was_normal {
+        cx.editor.search_highlight = None;
+    }
     // Like Vim's `<Esc>`, cancel `<C-n>` multi-cursor selections that survived
     // insert mode instead of requiring `,`. Other Helix multi-selections are
     // left untouched.

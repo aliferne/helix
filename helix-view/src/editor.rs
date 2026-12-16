@@ -1288,6 +1288,10 @@ pub struct Editor {
     /// Currently highlighted search pattern (Vim-style incsearch/hlsearch).
     pub search_highlight: Option<String>,
 
+    /// Last search pattern for Vim `n`/`N`. Kept separately from the `/`
+    /// register so `*`/`#` do not overwrite the user's search register.
+    pub vim_search_pattern: Option<String>,
+
     pub status_msg: Option<(Cow<'static, str>, Severity)>,
     pub autoinfo: Option<Info>,
 
@@ -1427,6 +1431,7 @@ impl Editor {
             last_theme: None,
             last_selection: None,
             search_highlight: None,
+            vim_search_pattern: None,
             registers: Registers::new(Box::new(arc_swap::access::Map::new(
                 Arc::clone(&config),
                 |config: &Config| &config.clipboard_provider,

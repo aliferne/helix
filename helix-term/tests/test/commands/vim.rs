@@ -81,8 +81,8 @@ fn vim_default_keymap_bindings() {
         ("G", "goto_last_line"),
         ("gg", "goto_file_start"),
         ("gG", "goto_line"),
-        ("ge", "move_prev_word_end"),
-        ("gE", "move_prev_long_word_end"),
+        ("ge", "vim_move_word_prev_end"),
+        ("gE", "vim_move_word_prev_long_end"),
         ("H", "goto_window_top"),
         ("M", "goto_window_center"),
         ("L", "goto_window_bottom"),
@@ -96,6 +96,8 @@ fn vim_default_keymap_bindings() {
         ("<C-p>", "vim_add_cursor_prev"),
         ("<C-v>", "vim_visual_block"),
         ("v", "vim_visual_char"),
+        ("*", "vim_search_word_forward"),
+        ("#", "vim_search_word_backward"),
     ] {
         assert_binding(normal, keys, expected);
     }
@@ -564,6 +566,89 @@ async fn vim_search_case_and_highlight() -> anyhow::Result<()> {
     )
     .await?;
 
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn vim_star_search_word() -> anyhow::Result<()> {
+    // `*` searches forward for the next whole keyword and selects exactly the
+    // word (like `viw`, without trailing whitespace).
+    test((
+        "#[f|]#oo bar foo baz foo\n",
+        "*",
+        "foo bar #[foo|]# baz foo\n",
+    ))
+    .await?;
+
+    // `2*` jumps to the second next occurrence.
+    test((
+        "#[f|]#oo bar foo baz foo\n",
+        "2*",
+        "foo bar foo baz #[foo|]#\n",
+    ))
+    .await?;
+
+    // Case-sensitive by default, and `n` repeats the generated search.
+    test(("#[f|]#oo bar Foo foo\n", "*", "foo bar Foo #[foo|]#\n")).await?;
+    test(("#[f|]#oo bar foo\n", "*n", "#[foo|]# bar foo\n")).await?;
+
+    // Whole keywords only: `foobar` is not matched when searching `foo`.
+    test(("#[f|]#oo bar foobar\n", "*", "#[foo|]# bar foobar\n")).await?;
+
+    // Word selection rules from Vim's docs: keyword under cursor is preferred;
+    // punctuation uses the next keyword on the line or the symbol word.
+    test(("x #[-|]#> y -> z\n", "*", "x -> #[y|]# -> z\n")).await?;
+    test(("x #[-|]#>\n", "*", "x #[->|]#\n")).await?;
+
+    // `*` sets the `/` register and highlight; `<Esc>` clears the highlight.
+    let mut app = AppBuilder::new()
+        .with_input_text(with_marker("#[f|]#oo bar foo\n"))
+        .build()?;
+    test_key_sequences(
+        &mut app,
+        vec![
+            (
+                Some("*"),
+                Some(&|app| {
+                    assert_eq!(app.editor.search_highlight.as_deref(), Some("\\bfoo\\b"));
+                    assert!(
+                        app.editor.registers.first('/', &app.editor).is_none(),
+                        "* must not overwrite the / register"
+                    );
+                    let (view, doc) = helix_view::current_ref!(app.editor);
+                    let primary = doc.selection(view.id).primary();
+                    assert_eq!((primary.from(), primary.to()), (8, 11));
+                }),
+            ),
+            (
+                Some("<esc>"),
+                Some(&|app| {
+                    assert_eq!(app.editor.search_highlight, None);
+                }),
+            ),
+        ],
+        false,
+    )
+    .await?;
+
+    // `#` searches backward for the word nearest to the cursor.
+    test(("foo #[f|]#oo bar foo\n", "#", "#[foo|]# foo bar foo\n")).await?;
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn vim_normal_motions_use_cursor_semantics() -> anyhow::Result<()> {
+    // Normal-mode motions only move the cursor; entering visual mode afterwards
+    // starts at the cursor character instead of keeping a Helix word range.
+    test(("#[f|]#oo bar\n", "ev", "fo#[o|]# bar\n")).await?;
+    test(("#[f|]#oo bar\n", "wv", "foo #[b|]#ar\n")).await?;
+    test(("foo #[b|]#ar baz\n", "bv", "#[f|]#oo bar baz\n")).await?;
+    test(("foo b#[a|]#r baz\n", "bv", "foo #[b|]#ar baz\n")).await?;
+    test(("#[f|]#oo bar baz\n", "fbv", "foo #[b|]#ar baz\n")).await?;
+    test(("#[f|]#oo bar baz\n", "fov", "f#[o|]#o bar baz\n")).await?;
+    test(("#[f|]#oo bar\n", "lv", "f#[o|]#o bar\n")).await?;
+    test(("foo bar #[b|]#az\n", "gev", "foo ba#[r|]# baz\n")).await?;
     Ok(())
 }
 

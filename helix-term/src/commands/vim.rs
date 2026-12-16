@@ -1300,6 +1300,471 @@ pub fn vim_skip_cursor(cx: &mut Context) {
     doc.set_selection(view.id, new_selection);
 }
 
+fn vim_span(
+    text: RopeSlice,
+    line_start: usize,
+    line_end: usize,
+    idx: usize,
+    pred: impl Fn(char) -> bool,
+) -> (usize, usize) {
+    let mut start = idx;
+    while start > line_start && pred(text.char(start - 1)) {
+        start -= 1;
+    }
+    let mut end = idx + 1;
+    while end < line_end && pred(text.char(end)) {
+        end += 1;
+    }
+    (start, end)
+}
+
+/// Find the word used by Vim's `*`/`#`: first keyword under the cursor, then
+/// the next keyword on the line, then the non-blank (symbol) word under the
+/// cursor, then the next non-blank word on the line.
+/// Returns `(start, end, is_keyword)`.
+fn vim_word_for_search(text: RopeSlice, cursor: usize) -> Option<(usize, usize, bool)> {
+    if text.len_chars() == 0 {
+        return None;
+    }
+    let cursor = cursor.min(text.len_chars() - 1);
+    let line = text.char_to_line(cursor);
+    let line_start = text.line_to_char(line);
+    let line_end = line_end_char_index(&text, line).max(line_start);
+    if line_start == line_end {
+        return None;
+    }
+    let cursor = cursor.min(line_end - 1);
+
+    // 1. Keyword under the cursor.
+    if char_is_word(text.char(cursor)) {
+        let (start, end) = vim_span(text, line_start, line_end, cursor, char_is_word);
+        return Some((start, end, true));
+    }
+
+    // 2. First keyword after the cursor in the current line.
+    if let Some(idx) = ((cursor + 1).min(line_end)..line_end).find(|&i| char_is_word(text.char(i)))
+    {
+        let (start, end) = vim_span(text, line_start, line_end, idx, char_is_word);
+        return Some((start, end, true));
+    }
+
+    // 3. Non-blank (symbol) word under the cursor.
+    if !text.char(cursor).is_whitespace() {
+        let is_symbol = |ch: char| !ch.is_whitespace() && !char_is_word(ch);
+        let (start, end) = vim_span(text, line_start, line_end, cursor, is_symbol);
+        return Some((start, end, false));
+    }
+
+    // 4. First non-blank word after the cursor in the current line.
+    if let Some(idx) =
+        ((cursor + 1).min(line_end)..line_end).find(|&i| !text.char(i).is_whitespace())
+    {
+        let is_symbol = |ch: char| !ch.is_whitespace() && !char_is_word(ch);
+        let (start, end) = vim_span(text, line_start, line_end, idx, is_symbol);
+        return Some((start, end, false));
+    }
+
+    None
+}
+
+fn vim_build_search_regex(pattern: &str, is_crlf: bool) -> Result<rope::Regex, String> {
+    rope::RegexBuilder::new()
+        .syntax(rope::Config::new().multi_line(true).crlf(is_crlf))
+        .build(pattern)
+        .map_err(|err| format!("Invalid regex: {err}"))
+}
+
+pub fn vim_search_word_forward(cx: &mut Context) {
+    vim_search_word(cx, Direction::Forward);
+}
+
+pub fn vim_search_word_backward(cx: &mut Context) {
+    vim_search_word(cx, Direction::Backward);
+}
+
+fn vim_search_word(cx: &mut Context, direction: Direction) {
+    let count = cx.count();
+    let (word, is_keyword, is_crlf) = {
+        let (view, doc) = current_ref!(cx.editor);
+        let text = doc.text().slice(..);
+        let cursor = doc.selection(view.id).primary().cursor(text);
+        let Some((start, end, is_keyword)) = vim_word_for_search(text, cursor) else {
+            cx.editor.set_error("No word under cursor");
+            return;
+        };
+        (
+            text.slice(start..end).to_string(),
+            is_keyword,
+            doc.line_ending == helix_core::LineEnding::Crlf,
+        )
+    };
+
+    let escaped = regex::escape(&word);
+    let mut pattern = if is_keyword {
+        format!("\\b{escaped}\\b")
+    } else {
+        escaped
+    };
+    let config = cx.editor.config();
+    let scrolloff = config.scrolloff;
+    let wrap_around = config.search.wrap_around;
+    // Vim's `*`/`#` use 'ignorecase' and ignore 'smartcase'; Helix has a
+    // single smart-case option, so use it as the case-insensitive switch here.
+    if config.search.smart_case {
+        pattern = format!("(?i){pattern}");
+    }
+    let regex = match vim_build_search_regex(&pattern, is_crlf) {
+        Ok(regex) => regex,
+        Err(err) => {
+            cx.editor.set_error(err);
+            return;
+        }
+    };
+
+    // Keep `*`/`#` out of the `/` register; `n`/`N` use this pattern instead.
+    cx.editor.vim_search_pattern = Some(pattern.clone());
+    cx.editor.search_highlight = Some(pattern);
+    for _ in 0..count {
+        super::search_impl(
+            cx.editor,
+            &regex,
+            Movement::Move,
+            direction,
+            scrolloff,
+            wrap_around,
+            false,
+        );
+    }
+}
+
+pub fn vim_search_next(cx: &mut Context) {
+    vim_search_repeat(cx, Direction::Forward);
+}
+
+pub fn vim_search_prev(cx: &mut Context) {
+    vim_search_repeat(cx, Direction::Backward);
+}
+
+fn vim_search_repeat(cx: &mut Context, direction: Direction) {
+    let Some(pattern) = cx.editor.vim_search_pattern.clone() else {
+        super::search_next_or_prev_impl(cx, Movement::Move, direction);
+        return;
+    };
+    let count = cx.count();
+    let config = cx.editor.config();
+    let scrolloff = config.scrolloff;
+    let wrap_around = config.search.wrap_around;
+    let is_crlf = doc!(cx.editor).line_ending == helix_core::LineEnding::Crlf;
+    let regex = match vim_build_search_regex(&pattern, is_crlf) {
+        Ok(regex) => regex,
+        Err(err) => {
+            cx.editor.set_error(err);
+            return;
+        }
+    };
+    cx.editor.search_highlight = Some(pattern);
+    for _ in 0..count {
+        super::search_impl(
+            cx.editor,
+            &regex,
+            Movement::Move,
+            direction,
+            scrolloff,
+            wrap_around,
+            true,
+        );
+    }
+}
+
+#[derive(Clone, Copy)]
+enum VimWordMotion {
+    NextStart,
+    NextEnd,
+    PrevStart,
+    PrevEnd,
+    NextLongStart,
+    NextLongEnd,
+    PrevLongStart,
+    PrevLongEnd,
+}
+
+impl VimWordMotion {
+    fn big_word(self) -> bool {
+        matches!(
+            self,
+            VimWordMotion::NextLongStart
+                | VimWordMotion::NextLongEnd
+                | VimWordMotion::PrevLongStart
+                | VimWordMotion::PrevLongEnd
+        )
+    }
+}
+
+fn vim_word_char_class(ch: char, big_word: bool) -> u8 {
+    if ch.is_whitespace() {
+        0
+    } else if big_word || char_is_word(ch) {
+        1
+    } else {
+        2
+    }
+}
+
+/// Vim's `w`/`e`/`b`/`ge` and WORD variants move a single cursor position;
+/// they do not leave a Helix-style selected span.
+fn vim_move_word(cx: &mut Context, motion: VimWordMotion) {
+    let count = cx.count();
+    let big_word = motion.big_word();
+    let (view, doc) = current!(cx.editor);
+    let text = doc.text().slice(..);
+    let len = text.len_chars();
+    if len == 0 {
+        return;
+    }
+    let class = |i: usize| vim_word_char_class(text.char(i), big_word);
+    let selection = doc.selection(view.id).clone().transform(|range| {
+        let mut pos = range.cursor(text).min(len - 1);
+        for _ in 0..count {
+            match motion {
+                VimWordMotion::NextStart | VimWordMotion::NextLongStart => {
+                    let start = pos;
+                    let mut i = pos;
+                    if class(i) != 0 {
+                        let cls = class(i);
+                        while i + 1 < len && class(i + 1) == cls {
+                            i += 1;
+                        }
+                    }
+                    while i + 1 < len && class(i + 1) == 0 {
+                        i += 1;
+                    }
+                    if i + 1 < len {
+                        pos = i + 1;
+                    } else {
+                        let mut j = i;
+                        while j > 0 && class(j) == 0 {
+                            j -= 1;
+                        }
+                        if class(j) != 0 && j >= start {
+                            pos = j;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                VimWordMotion::NextEnd | VimWordMotion::NextLongEnd => {
+                    let mut i = pos;
+                    if class(i) != 0 {
+                        let cls = class(i);
+                        if i + 1 < len && class(i + 1) == cls {
+                            while i + 1 < len && class(i + 1) == cls {
+                                i += 1;
+                            }
+                            pos = i;
+                            continue;
+                        }
+                    }
+                    let mut j = i + 1;
+                    while j < len && class(j) == 0 {
+                        j += 1;
+                    }
+                    if j >= len {
+                        break;
+                    }
+                    let cls = class(j);
+                    while j + 1 < len && class(j + 1) == cls {
+                        j += 1;
+                    }
+                    pos = j;
+                }
+                VimWordMotion::PrevStart | VimWordMotion::PrevLongStart => {
+                    if pos == 0 {
+                        break;
+                    }
+                    let mut i = pos - 1;
+                    while i > 0 && class(i) == 0 {
+                        i -= 1;
+                    }
+                    if class(i) == 0 {
+                        pos = 0;
+                        break;
+                    }
+                    let cls = class(i);
+                    while i > 0 && class(i - 1) == cls {
+                        i -= 1;
+                    }
+                    pos = i;
+                }
+                VimWordMotion::PrevEnd | VimWordMotion::PrevLongEnd => {
+                    if pos == 0 {
+                        break;
+                    }
+                    let mut i = pos;
+                    if class(i) != 0 {
+                        let cls = class(i);
+                        while i > 0 && class(i - 1) == cls {
+                            i -= 1;
+                        }
+                    }
+                    let mut j = i;
+                    let mut found = None;
+                    while j > 0 {
+                        j -= 1;
+                        if class(j) != 0 {
+                            found = Some(j);
+                            break;
+                        }
+                    }
+                    match found {
+                        Some(target) => pos = target,
+                        None => {
+                            if class(pos) != 0 {
+                                let cls = class(pos);
+                                let mut k = pos;
+                                while k > 0 && class(k - 1) == cls {
+                                    k -= 1;
+                                }
+                                pos = k;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        Range::point(pos)
+    });
+    doc.set_selection(view.id, selection);
+}
+
+pub fn vim_move_word_next_start(cx: &mut Context) {
+    vim_move_word(cx, VimWordMotion::NextStart);
+}
+pub fn vim_move_word_next_end(cx: &mut Context) {
+    vim_move_word(cx, VimWordMotion::NextEnd);
+}
+pub fn vim_move_word_prev_start(cx: &mut Context) {
+    vim_move_word(cx, VimWordMotion::PrevStart);
+}
+pub fn vim_move_word_prev_end(cx: &mut Context) {
+    vim_move_word(cx, VimWordMotion::PrevEnd);
+}
+pub fn vim_move_word_next_long_start(cx: &mut Context) {
+    vim_move_word(cx, VimWordMotion::NextLongStart);
+}
+pub fn vim_move_word_next_long_end(cx: &mut Context) {
+    vim_move_word(cx, VimWordMotion::NextLongEnd);
+}
+pub fn vim_move_word_prev_long_start(cx: &mut Context) {
+    vim_move_word(cx, VimWordMotion::PrevLongStart);
+}
+pub fn vim_move_word_prev_long_end(cx: &mut Context) {
+    vim_move_word(cx, VimWordMotion::PrevLongEnd);
+}
+
+fn vim_find_char_line_ending(
+    editor: &mut Editor,
+    count: usize,
+    direction: Direction,
+    inclusive: bool,
+) {
+    let (view, doc) = current!(editor);
+    let text = doc.text().slice(..);
+    let selection = doc.selection(view.id).clone().transform(|range| {
+        let cursor_anchor = range.cursor(text);
+        let cursor_head = graphemes::next_grapheme_boundary(text, cursor_anchor);
+        let cursor_line = range.cursor_line(text);
+        let pos = match direction {
+            Direction::Forward => {
+                let line_end = line_end_char_index(&text, cursor_line);
+                let on_edge = if inclusive {
+                    line_end == cursor_anchor
+                } else {
+                    line_end == cursor_head || line_end == cursor_anchor
+                };
+                let line = cursor_line + count - 1 + on_edge as usize;
+                if line >= text.len_lines() - 1 {
+                    return range;
+                }
+                line_end_char_index(&text, line) - !inclusive as usize
+            }
+            Direction::Backward => {
+                if inclusive {
+                    let line = cursor_line as isize - count as isize;
+                    if line < 0 {
+                        return range;
+                    }
+                    line_end_char_index(&text, line as usize)
+                } else {
+                    let on_edge = text.line_to_char(cursor_line) == cursor_anchor;
+                    let line = cursor_line as isize - count as isize + 1 - on_edge as isize;
+                    if line <= 0 {
+                        return range;
+                    }
+                    text.line_to_char(line as usize)
+                }
+            }
+        };
+        Range::point(pos)
+    });
+    doc.set_selection(view.id, selection);
+}
+
+fn vim_find_char(cx: &mut Context, direction: Direction, inclusive: bool) {
+    let count = cx.count();
+    cx.on_next_key(move |cx, event| {
+        let motion: helix_view::editor::Motion = if event.code == KeyCode::Enter {
+            Box::new(move |editor: &mut Editor| {
+                vim_find_char_line_ending(editor, count, direction, inclusive);
+            })
+        } else if let Some(ch) = match event.code {
+            KeyCode::Tab => Some('\t'),
+            KeyCode::Char(ch) => Some(ch),
+            _ => None,
+        } {
+            Box::new(move |editor: &mut Editor| {
+                let (view, doc) = current!(editor);
+                let text = doc.text().slice(..);
+                let selection = doc.selection(view.id).clone().transform(|range| {
+                    let cursor_anchor = range.cursor(text);
+                    let cursor_head = graphemes::next_grapheme_boundary(text, cursor_anchor);
+                    let search_start_pos = match (inclusive, direction) {
+                        (true, Direction::Forward) => cursor_head,
+                        (true, Direction::Backward) => cursor_anchor,
+                        (false, Direction::Forward) => cursor_head + 1,
+                        (false, Direction::Backward) => cursor_anchor.saturating_sub(1),
+                    };
+                    search::find_nth_char(count, text, ch, search_start_pos, direction)
+                        .map(|pos| match (inclusive, direction) {
+                            (true, Direction::Forward) => pos,
+                            (true, Direction::Backward) => pos,
+                            (false, Direction::Forward) => pos - 1,
+                            (false, Direction::Backward) => pos + 1,
+                        })
+                        .map_or(range, Range::point)
+                });
+                doc.set_selection(view.id, selection);
+            })
+        } else {
+            return;
+        };
+        cx.editor.apply_motion(motion);
+    });
+}
+
+pub fn vim_find_next_char(cx: &mut Context) {
+    vim_find_char(cx, Direction::Forward, true);
+}
+pub fn vim_find_prev_char(cx: &mut Context) {
+    vim_find_char(cx, Direction::Backward, true);
+}
+pub fn vim_till_char(cx: &mut Context) {
+    vim_find_char(cx, Direction::Forward, false);
+}
+pub fn vim_till_prev_char(cx: &mut Context) {
+    vim_find_char(cx, Direction::Backward, false);
+}
+
 /// Collapse a multi-cursor selection to the primary cursor's position.
 pub fn vim_collapse_selections(cx: &mut Context) {
     let (view, doc) = current!(cx.editor);

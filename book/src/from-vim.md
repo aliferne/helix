@@ -107,7 +107,7 @@ NOTE: Unlike vim, `f`, `F`, `t` and `T` are not confined to the current line.
 | Vim / Neovim | Helix in this branch | Notes |
 | --- | --- | --- |
 | `/` `?` `n` `N` | `/` `?` `n` `N` | same; all visible matches are highlighted (`hlsearch`/`incsearch`) and matching is case-sensitive by default |
-| `*` | `*` | search selection as word |
+| `*` / `#` | `*` / `#` | search forward/backward for the word nearest the cursor (whole keyword; selects the word itself) without overwriting the `/` register |
 | `:%s/foo/bar/g` | `Alt-%` then `Alt-s` `foo<ret>` `cbar<esc>` | `Alt-%` selects whole file, `Alt-s` selects regex matches, `c` changes |
 | `:s/foo/bar/g` on selection | `Alt-s` `foo<ret>` `cbar<esc>,` | selection-first workflow; `s` is Vim substitute |
 
@@ -115,7 +115,8 @@ Search is case-sensitive by default like Vim (`editor.search.smart-case = false`
 set `smart-case = true` to make lowercase patterns case-insensitive. The active
 search pattern is kept in the `/` register and highlighted in every visible
 view using the same selection highlight colour as visual mode (`ui.selection`);
-cancelling the search prompt (`<esc>`) restores the previous highlight.
+pressing `<Esc>` in normal mode clears the search highlight, and cancelling the
+search prompt (`<esc>`) restores the previous highlight.
 
 ### LSP and Neovim built-in plugins
 
@@ -221,6 +222,9 @@ selection.
   `Alt-k` / `Alt-K` (keep/remove selections matching regex), `Alt-S` (split
   selection), `Alt-;` (collapse selection), `Alt-'` (flip selection), `Alt-X` /
   `Alt-x` (line bounds).
+- **Vim cursor motions:** normal-mode `w`/`b`/`e`/`W`/`B`/`E`/`f`/`F`/`t`/`T`/`ge`/`gE`
+  move a single cursor instead of leaving a Helix selection span, so entering
+  visual mode afterwards (`ev`, `bv`, ...) starts at the cursor as in Vim.
 - **Normal mode has no selection highlight:** like Vim/Neovim, only a cursor is
   drawn in normal mode; the selection colour (`ui.selection`) appears in visual
   mode (`v`, `V`,

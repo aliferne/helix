@@ -218,12 +218,15 @@ Search commands all operate on the `/` register by default. To use a different r
 | `?`   | Search for previous pattern                 | `rsearch`            |
 | `n`   | Select next search match                    | `search_next`        |
 | `N`   | Select previous search match                | `search_prev`        |
-| `*`   | Use current selection as the search pattern, automatically wrapping with `\b` on word boundaries | `search_selection_detect_word_boundaries` |
+| `*`   | Search forward for the word nearest the cursor (whole keyword) and select its next occurrence; does not modify the `/` register | `vim_search_word_forward` |
+| `#`   | Search backward for the word nearest the cursor | `vim_search_word_backward` |
 | `Alt-*` | Use current selection as the search pattern | `search_selection` |
 
 Matches of the active search pattern are highlighted in all visible views using
 the visual selection style (`ui.selection`). Search is case-sensitive by default
 (Vim-compatible); set `editor.search.smart-case = true` to use smart-case matching.
+`<Esc>` in normal mode clears the search highlight. `n`/`N` repeat the active
+search pattern (from `/` or `*`/`#`).
 
 ### Minor modes
 
