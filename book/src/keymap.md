@@ -27,6 +27,17 @@
 
 > ⚠️ Some terminals' default key mappings conflict with Helix's. If any of the mappings described on this page do not work as expected, check your terminal's mappings to ensure they do not conflict. See the [wiki](https://github.com/helix-editor/helix/wiki/Terminal-Support) for known conflicts.
 
+> 💡 This branch changes the default keymap to follow Vim/Neovim conventions
+> wherever Helix has a direct counterpart (for example `grn` for rename,
+> `gra` for code actions, `K` for hover, `0`/`^`/`$` for line motions).
+> Helix-specific commands that have no Vim equivalent are kept on `Alt-*`
+> keys, and the Helix picker/menu leader is `Alt-Space` (Space moves right).
+> Normal mode draws only a cursor; the selection highlight is used in visual
+> mode (`v` character, `V` line, `Ctrl-v` block) and Helix selection-first
+> commands. `Ctrl-n`/`Ctrl-p`/`Ctrl-x`/`Ctrl-c` provide vim-multiple-cursors
+> style multi-cursor selection, and `q{reg}`/`@{reg}` record and replay macros.
+> See [Migrating from Vim](./from-vim.md) for the full mapping table.
+
 ## Normal mode
 
 Normal mode is the default mode when you launch helix. You can return to it from other modes by pressing the `Escape` key.
@@ -49,14 +60,24 @@ Normal mode is the default mode when you launch helix. You can return to it from
 | `W`                   | Move next WORD start                               | `move_next_long_word_start` |
 | `B`                   | Move previous WORD start                           | `move_prev_long_word_start` |
 | `E`                   | Move next WORD end                                 | `move_next_long_word_end`   |
+| `ge`                  | Move previous word end                             | `move_prev_word_end`        |
+| `gE`                  | Move previous WORD end                             | `move_prev_long_word_end`   |
 | `t`                   | Find till next char                                | `find_till_char`            |
 | `f`                   | Find next char                                     | `find_next_char`            |
 | `T`                   | Find till previous char                            | `till_prev_char`            |
 | `F`                   | Find previous char                                 | `find_prev_char`            |
-| `<n>G`, `<n>gg`       | Go to line number `<n>`                            | `goto_line`                 |
-| `Alt-.`               | Repeat last motion (`f`, `t`, `m`, `[` or `]`)     | `repeat_last_motion`        |
+| `;`                   | Repeat last motion (`f`, `t`, `m`, `[` or `]`)     | `repeat_last_motion`        |
+| `Alt-.`               | Repeat last motion (Helix alias)                   | `repeat_last_motion`        |
+| `0`                   | Move to the start of the line                      | `goto_line_start`           |
+| `^`                   | Move to first non-blank character of the line      | `goto_first_nonwhitespace`  |
+| `$`                   | Move to the end of the line                        | `goto_line_end`             |
 | `Home`                | Move to the start of the line                      | `goto_line_start`           |
 | `End`                 | Move to the end of the line                        | `goto_line_end`             |
+| `G`                   | Go to the last line                                | `goto_last_line`            |
+| `<n>gg`, `gg`         | Go to line `<n>` or the start of the file          | `goto_file_start`           |
+| `H`                   | Go to the top of the screen                        | `goto_window_top`           |
+| `M`                   | Go to the middle of the screen                     | `goto_window_center`        |
+| `L`                   | Go to the bottom of the screen                     | `goto_window_bottom`        |
 | `Ctrl-b`, `PageUp`    | Move page up                                       | `page_up`                   |
 | `Ctrl-f`, `PageDown`  | Move page down                                     | `page_down`                 |
 | `Ctrl-u`              | Move cursor and page half page up                  | `page_cursor_half_up`       |
@@ -69,9 +90,11 @@ Normal mode is the default mode when you launch helix. You can return to it from
 
 | Key         | Description                                                          | Command                   |
 | -----       | -----------                                                          | -------                   |
-| `r`         | Replace with a character                                             | `replace`                 |
+| `r`         | Replace characters with a typed character (supports count)           | `vim_replace_char`        |
 | `R`         | Replace with yanked text                                             | `replace_with_yanked`     |
-| `~`         | Switch case of the selected text                                     | `switch_case`             |
+| `K`         | Show documentation for item under cursor (**LSP**)                   | `hover`                   |
+| `~`         | Switch case of the character under cursor (supports count)           | `vim_toggle_case_char`    |
+| `g~`, `gu`, `gU` | Case operators — wait for a motion/text object (`g~~`, `guu`, `gUU`, `gUiw`) | `vim_swap_case` / `vim_lower` / `vim_upper` |
 | `` ` ``     | Set the selected text to lower case                                  | `switch_to_lowercase`     |
 | `` Alt-` `` | Set the selected text to upper case                                  | `switch_to_uppercase`     |
 | `i`         | Insert before selection                                              | `insert_mode`             |
@@ -80,70 +103,102 @@ Normal mode is the default mode when you launch helix. You can return to it from
 | `A`         | Insert at the end of the line                                        | `insert_at_line_end`      |
 | `o`         | Open new line below selection                                        | `open_below`              |
 | `O`         | Open new line above selection                                        | `open_above`              |
-| `.`         | Repeat last insert                                                   | N/A                       |
+| `.`         | Repeat the last change (Vim operator or insert)                      | N/A                       |
 | `u`         | Undo change                                                          | `undo`                    |
 | `U`         | Redo change                                                          | `redo`                    |
 | `Alt-u`     | Move backward in history                                             | `earlier`                 |
 | `Alt-U`     | Move forward in history                                              | `later`                   |
-| `y`         | Yank selection                                                       | `yank`                    |
+| `y`         | Yank operator — waits for a motion/text object (e.g. `yiw`, `yy`, `y$`) | `vim_yank`            |
+| `Alt-y`     | Yank selection directly (Helix multi-cursor)                         | `yank`                    |
 | `p`         | Paste after selection                                                | `paste_after`             |
 | `P`         | Paste before selection                                               | `paste_before`            |
 | `"` `<reg>` | Select a register to yank to or paste from                           | `select_register`         |
-| `>`         | Indent selection                                                     | `indent`                  |
-| `<`         | Unindent selection                                                   | `unindent`                |
+| `>`         | Indent operator — waits for a motion/text object (`>>`, `>j`, `>ip`) | `vim_indent`              |
+| `<`         | Unindent operator — waits for a motion/text object (`<<`, `<j`)     | `vim_unindent`            |
 | `=`         | Format selection (**LSP**)                                           | `format_selections`       |
-| `d`         | Delete selection                                                     | `delete_selection`        |
-| `Alt-d`     | Delete selection, without yanking                                    | `delete_selection_noyank` |
-| `c`         | Change selection (delete and enter insert mode)                      | `change_selection`        |
-| `Alt-c`     | Change selection (delete and enter insert mode, without yanking)     | `change_selection_noyank` |
+| `d`         | Delete operator — waits for a motion/text object (`dd`, `dw`, `diw`) | `vim_delete`              |
+| `c`         | Change operator — waits for a motion/text object (`cc`, `cw`, `ciw`) | `vim_change`              |
+| `s`         | Substitute characters under cursor and enter insert mode             | `vim_substitute_char`     |
+| `S`         | Change the current line                                              | `vim_change_line`         |
+| `x`         | Delete character under cursor (supports count)                       | `vim_delete_char`         |
+| `X`         | Delete character before cursor (supports count)                      | `vim_delete_char_before`  |
+| `D`         | Delete to the end of the line                                        | `vim_delete_to_eol`       |
+| `C`         | Change to the end of the line                                        | `vim_change_to_eol`       |
+| `Y`         | Yank the current line                                                | `vim_yank_line`           |
+| `Alt-d`     | Delete selection directly, without yanking                           | `delete_selection_noyank` |
+| `Alt-c`     | Change selection directly, without yanking                           | `change_selection_noyank` |
 | `Ctrl-a`    | Increment object (number) under cursor                               | `increment`               |
 | `Ctrl-x`    | Decrement object (number) under cursor                               | `decrement`               |
-| `Q`         | Start/stop macro recording to the selected register (experimental)   | `record_macro`            |
-| `q`         | Play back a recorded macro from the selected register (experimental) | `replay_macro`            |
+| `Ctrl-r`    | Redo change (Vim redo; `U` is kept as an alias)                      | `redo`                    |
+| `U`         | Redo change (Helix alias)                                            | `redo`                    |
+| `q`         | Start/stop macro recording to the selected register                  | `record_macro`            |
+| `@`         | Play back a recorded macro from the selected register                | `replay_macro`            |
+| `Q`         | Play back a recorded macro (alias)                                   | `replay_macro`            |
 | `Ctrl-z`    | Suspend Helix and return to the shell (resume with `fg`)             | `suspend`                 |
+
+#### Vim operators (operator-pending)
+
+`d`, `c`, `y`, `>`, `<`, `g~`, `gu` and `gU` enter Vim operator-pending mode
+and wait for a motion or text object. Supported motions include word/WORD
+motions (`w`, `W`, `e`, `E`, `b`, `B`, `ge`, `gE`), line/column motions
+(`j`, `k`, `0`, `^`, `$`, `|`, `G`, `gg`, `H`, `M`, `L`), character search
+(`f`, `F`, `t`, `T`), matching bracket (`%`), and doubled keys for the
+current line (`dd`, `cc`, `yy`, `>>`, `<<`, `gUU`, `guu`, `g~~`). Counts work
+in Vim style (`2dd`, `d2j`, `3x`, `2cc`, `d2w`), and `.` repeats the last
+Vim change including inserted text (for example `ciwX<esc>` then `.`).
+
+Text objects accept Vim aliases and Helix tree-sitter objects:
+`iw`/`aw`/`iW`/`aW`, `ip`/`ap`, pairs such as `i(`, `a(`, `i"`, `a"`,
+`i{`, `a{`, `i[`, `a[`, `i<`, `a<`, `it`/`at` (tag), and tree-sitter
+objects `if`/`af` (function), `ic`/`ac` (comment), `ia`/`aa` (parameter),
+`iT`/`aT` (test), `ie`/`ae` (entry), etc. For example: `ciw`, `diw`, `caw`,
+`ci(`, `ci"`, `yaw`, `dip`.
 
 #### Shell
 
 | Key     | Description                                                                      | Command               |
 | ------  | -----------                                                                      | -------               |
-| <code>&#124;</code>     | Pipe each selection through shell command, replacing with output                 | `shell_pipe`          |
+| <code>&#124;</code>     | Go to column (Vim bar; shell pipe moved to `Alt-Space-&#124;`)     | `goto_column`         |
+| <code>Alt-Space-&#124;</code> | Pipe each selection through shell command, replacing with output      | `shell_pipe`          |
 | <code>Alt-&#124;</code> | Pipe each selection into shell command, ignoring output                          | `shell_pipe_to`       |
 | `!`     | Run shell command, inserting output before each selection                        | `shell_insert_output` |
 | `Alt-!` | Run shell command, appending output after each selection                         | `shell_append_output` |
-| `$`     | Pipe each selection into shell command, keep selections where command returned 0 | `shell_keep_pipe`     |
+| `Alt-$` | Pipe each selection into shell command, keep selections where command returned 0 | `shell_keep_pipe`     |
 
 
 ### Selection manipulation
 
 | Key                      | Description                                                       | Command                              |
 | -----                    | -----------                                                       | -------                              |
-| `s`                      | Select all regex matches inside selections                        | `select_regex`                       |
-| `S`                      | Split selection into sub selections on regex matches              | `split_selection`                    |
-| `Alt-s`                  | Split selection on newlines                                       | `split_selection_on_newline`         |
+| `Alt-s`                  | Select all regex matches inside selections (Helix multi-cursor)   | `select_regex`                       |
+| `Alt-S`                  | Split selection into sub selections on regex matches              | `split_selection`                    |
+| `Alt-N`                  | Split selection on newlines (Helix multi-cursor)                  | `split_selection_on_newline`         |
 | `Alt-minus`              | Merge selections                                                  | `merge_selections`                   |
 | `Alt-_`                  | Merge consecutive selections                                      | `merge_consecutive_selections`       |
 | `&`                      | Align selection in columns                                        | `align_selections`                   |
 | `_`                      | Trim whitespace from the selection                                | `trim_selections`                    |
-| `;`                      | Collapse selection onto a single cursor                           | `collapse_selection`                 |
-| `Alt-;`                  | Flip selection cursor and anchor                                  | `flip_selections`                    |
+| `Alt-;`                  | Collapse selection onto a single cursor                           | `collapse_selection`                 |
+| `Alt-'`                  | Flip selection cursor and anchor                                  | `flip_selections`                    |
 | `Alt-:`                  | Ensures the selection is in forward direction                     | `ensure_selections_forward`          |
 | `,`                      | Keep only the primary selection                                   | `keep_primary_selection`             |
 | `Alt-,`                  | Remove the primary selection                                      | `remove_primary_selection`           |
-| `C`                      | Copy selection onto the next line (Add cursor below)              | `copy_selection_on_next_line`        |
+| `Alt-j`                  | Copy selection onto the next line (Add cursor below)              | `copy_selection_on_next_line`        |
 | `Alt-C`                  | Copy selection onto the previous line (Add cursor above)          | `copy_selection_on_prev_line`        |
 | `(`                      | Rotate main selection backward                                    | `rotate_selections_backward`         |
 | `)`                      | Rotate main selection forward                                     | `rotate_selections_forward`          |
 | `Alt-(`                  | Rotate selection contents backward                                | `rotate_selection_contents_backward` |
 | `Alt-)`                  | Rotate selection contents forward                                 | `rotate_selection_contents_forward`  |
-| `%`                      | Select entire file                                                | `select_all`                         |
-| `x`                      | Select current line, if already selected, extend to next line     | `extend_line_below`                  |
-| `X`                      | Extend selection to line bounds (line-wise selection)             | `extend_to_line_bounds`              |
+| `Alt-%`                  | Select entire file (Vim `%` is matching bracket)                  | `select_all`                         |
+| `V`                      | Enter visual-line mode and select the current line                | `vim_visual_line`                    |
+| `gv`                     | Reselect the last visual selection (Vim)                           | `vim_visual_last`                    |
+| `Alt-X`                  | Extend selection to line bounds (line-wise selection)             | `extend_to_line_bounds`              |
 | `Alt-x`                  | Shrink selection to line bounds (line-wise selection)             | `shrink_to_line_bounds`              |
 | `J`                      | Join lines inside selection                                       | `join_selections`                    |
 | `Alt-J`                  | Join lines inside selection and select the inserted space         | `join_selections_space`              |
-| `K`                      | Keep selections matching the regex                                | `keep_selections`                    |
+| `Alt-k`                  | Keep selections matching the regex                                | `keep_selections`                    |
 | `Alt-K`                  | Remove selections matching the regex                              | `remove_selections`                  |
 | `Ctrl-c`                 | Comment/uncomment the selections                                  | `toggle_comments`                    |
+| `gcc` (normal), `gc` (select) | Comment/uncomment the current line/selections (**Comment.nvim** style) | `toggle_comments` |
 | `Alt-o`, `Alt-up`        | Expand selection to parent syntax node (**TS**)                   | `expand_selection`                   |
 | `Alt-i`, `Alt-down`      | Shrink syntax tree object selection (**TS**)                      | `shrink_selection`                   |
 | `Alt-p`, `Alt-left`      | Select previous sibling node in syntax tree (**TS**)              | `select_prev_sibling`                |
@@ -215,28 +270,39 @@ Jumps to various locations.
 
 | Key   | Description                                      | Command                    |
 | ----- | -----------                                      | -------                    |
-| `<n>g`| Go to line number `<n>`                          | `goto_file_start`          |
-| `g`   | Go to the start of the file                      | `goto_file_start`          |
+| `g`   | Go to the start of the file (`gg`)               | `goto_file_start`          |
+| `G`   | Go to line number prompt (`gG`)                  | `goto_line`                |
 | <code>&lt;n&gt;&#124;</code>  | Go to column number `<n>`      | `goto_column`              |
-| <code>&#124;</code>     | Go to the start of line        | `goto_column`              |
-| `e`   | Go to the end of the file                        | `goto_last_line`           |
-| `f`   | Go to files/URLs in selections                   | `goto_file`                |
-| `h`   | Go to the start of the line                      | `goto_line_start`          |
+| `e`   | Move to the previous word end (`ge`, Vim)        | `move_prev_word_end`       |
+| `E`   | Move to the previous WORD end (`gE`, Vim)        | `move_prev_long_word_end`  |
+| `f`, `x` | Go to files/URLs in selections (`gf`/`gx`)    | `goto_file`                |
+| `h`   | Enter select mode (`gh`, Vim)                    | `select_mode`              |
+| `H`   | Select current line (`gH`, Vim visual-line)      | `extend_line`              |
 | `l`   | Go to the end of the line                        | `goto_line_end`            |
 | `s`   | Go to first non-whitespace character of the line | `goto_first_nonwhitespace` |
 | `t`   | Go to the top of the screen                      | `goto_window_top`          |
-| `c`   | Go to the middle of the screen                   | `goto_window_center`       |
 | `b`   | Go to the bottom of the screen                   | `goto_window_bottom`       |
 | `d`   | Go to definition (**LSP**)                       | `goto_definition`          |
 | `D`   | Go to declaration (**LSP**)                      | `goto_declaration`         |
 | `y`   | Go to type definition (**LSP**)                  | `goto_type_definition`     |
-| `r`   | Go to references (**LSP**)                       | `goto_reference`           |
 | `i`   | Go to implementation (**LSP**)                   | `goto_implementation`      |
+| `O`   | Open document symbol picker (**LSP**/TS, Vim `gO`) | `lsp_or_syntax_symbol_picker` |
+| `cc`  | Comment/uncomment current line (**Comment.nvim** `gcc`) | `toggle_comments`  |
+| `u`   | Make selection lowercase (Vim `gu`)              | `switch_to_lowercase`      |
+| `U`   | Make selection uppercase (Vim `gU`)              | `switch_to_uppercase`      |
+| `~`   | Swap selection case (Vim `g~`)                   | `switch_case`              |
+| `q`   | Format selection (**LSP**, Vim `gq`)             | `format_selections`        |
+| `r`   | LSP / references submenu (Vim `gr*`)             | N/A                        |
+| `rn`  | Rename symbol (**LSP**, Vim `grn`)                | `rename_symbol`            |
+| `ra`  | Apply code action (**LSP**, Vim `gra`)            | `code_action`              |
+| `rr`  | Go to references (**LSP**, Vim `grr`)             | `goto_reference`           |
+| `rR`  | Select symbol references (**LSP**)                | `select_references_to_symbol_under_cursor` |
+| `ri`, `rt`, `rd`, `rD`, `ry` | Go to implementation / type definition / definition / declaration (**LSP**) | `goto_implementation` / `goto_type_definition` / `goto_definition` / `goto_declaration` / `goto_type_definition` |
 | `a`   | Go to the last accessed/alternate file           | `goto_last_accessed_file`  |
 | `m`   | Go to the last modified/alternate file           | `goto_last_modified_file`  |
 | `n`   | Go to next buffer                                | `goto_next_buffer`         |
 | `p`   | Go to previous buffer                            | `goto_previous_buffer`     |
-| `.`   | Go to last modification in current file          | `goto_last_modification`   |
+| `.`, `;` | Go to last modification in current file (Vim `g;`) | `goto_last_modification` |
 | `j`   | Move down textual (instead of visual) line       | `move_line_down`           |
 | `k`   | Move up textual (instead of visual) line         | `move_line_up`             |
 | `w`   | Show labels at each word and select the word that belongs to the entered labels | `goto_word` |
@@ -255,6 +321,10 @@ Please refer to the relevant sections for detailed explanations about [surround]
 | `d` `<char>`     | Delete surround character `<char>`              | `surround_delete`          |
 | `a` `<object>`   | Select around textobject                        | `select_textobject_around` |
 | `i` `<object>`   | Select inside textobject                        | `select_textobject_inner`  |
+
+> 💡 In Vim style, `v` followed by `a<object>` or `i<object>` (for example
+> `vaf` or `viw`) also selects around/inside the textobject, because select
+> mode binds `a`/`i` to the same textobject commands.
 
 TODO: Mappings for selecting syntax nodes (a superset of `[`).
 
@@ -321,6 +391,13 @@ This layer is a kludge of mappings, mostly pickers.
 | `R`     | Replace selections by clipboard contents                                | `replace_selections_with_clipboard`        |
 | `/`     | Global search in workspace folder                                       | `global_search`                            |
 | `?`     | Open command palette                                                    | `command_palette`                          |
+| `\|`    | Pipe each selection through shell command                               | `shell_pipe`                               |
+
+> 💡 The Space menu keeps the Helix-specific helpers as convenient aliases.
+> The Vim/Neovim-compatible bindings are the primary ones: `grn` rename,
+> `gra` code action, `grr` references, `gO` document symbols, `K` hover,
+> `gcc`/`gc` comments, and `[d`/`]d` diagnostics. See
+> [Migrating from Vim](./from-vim.md).
 
 > 💡 Global search displays results in a fuzzy picker, use `Space + '` to bring it back up after opening a file.
 
@@ -402,7 +479,7 @@ escaping from insert mode to normal mode.
 
 | Key                                         | Description                 | Command                  |
 | -----                                       | -----------                 | -------                  |
-| `Escape`                                    | Switch to normal mode       | `normal_mode`            |
+| `Escape`, `Ctrl-c`                          | Switch to normal mode       | `normal_mode`            |
 | `Ctrl-s`                                    | Commit undo checkpoint      | `commit_undo_checkpoint` |
 | `Ctrl-x`                                    | Autocomplete                | `completion`             |
 | `Ctrl-r`                                    | Insert a register content   | `insert_register`        |
@@ -453,8 +530,22 @@ Accessed by typing `v` in [normal mode](#normal-mode).
 
 Select mode echoes Normal mode, but changes any movements to extend
 selections rather than replace them. Goto motions are also changed to
-extend, so that `vgl`, for example, extends the selection to the end of
-the line.
+extend, so that `v$` extends the selection to the end of the line and
+`v0` extends to the start of the line.
+
+Select mode also provides Vim visual-mode operations: `d`/`D`/`x`/`X`
+delete the selection, `c`/`C`/`s` change it, `y` yanks it, `p`/`P` replace
+it with the selected register, `>`/`<` indent/unindent, `u`/`U`/`~` change
+case, `o` flips the selection anchor, and `r` replaces selected characters.
+`V` enters visual-line mode (and `V` again leaves it), and `gv` restores the
+last visual selection and re-enters select mode.
+
+For Vim-style text objects, select mode binds `a<object>` and `i<object>`
+(for example `vif`, `vaf`, `viw`, and Vim aliases such as `vib`, `viB`,
+`vit`). The same text objects work with Vim
+operators in normal mode (`diw`, `ciw`, `daw`, `ci(`, `ci"`, `yip`, ...).
+`gc` in select mode comments the selected lines, and `gcc` in normal mode
+comments the current line.
 
 Search is also affected. By default, `n` and `N` will remove the current
 selection and select the next instance of the search term. Toggling this

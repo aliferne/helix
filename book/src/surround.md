@@ -15,7 +15,7 @@ You can use counts to act on outer pairs.
 
 Surround can also act on multiple selections. For example, to change every occurrence of `(use)` to `[use]`:
 
-1. `%` to select the whole file
+1. `Alt-%` to select the whole file (Vim `%` is bound to matching bracket in this branch)
 2. `s` to split the selections on a search term
 3. Input `use` and hit Enter
 4. `mr([` to replace the parentheses with square brackets

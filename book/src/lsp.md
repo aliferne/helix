@@ -19,15 +19,16 @@ keys are listed below.
 
 | Feature | Default key / command |
 | --- | --- |
-| Diagnostics — shown inline and in the gutter | navigate with `[d` / `]d`; `Space-d` / `Space-D` open the document / workspace pickers |
+| Diagnostics — shown inline and in the gutter | navigate with `[d` / `]d`; `Alt-Space d` / `Alt-Space D` open the document / workspace pickers |
 | Completion | automatic while typing; `Ctrl-x` triggers it manually |
-| Hover documentation | `Space-k` |
+| Hover documentation | `K` (also `Alt-Space k`) |
 | Signature help (parameter hints) | automatic while typing arguments |
-| Goto definition / declaration / type / references / implementation | `gd` / `gD` / `gy` / `gr` / `gi` |
-| Rename symbol | `Space-r` |
-| Code actions | `Space-a` |
-| Document / workspace symbols | `Space-s` / `Space-S` |
-| Format document | `:format`, or set `auto-format` to format on save |
+| Goto definition / declaration / type / references / implementation | `gd` / `gD` / `gy` / `grr` (or `gri` / `grt`) / `gi` |
+| Rename symbol | `grn` (Vim/Neovim LSP style; also `Alt-Space r`) |
+| Code actions | `gra` (also `Alt-Space a`) |
+| Document / workspace symbols | `gO` (also `Alt-Space s`) / `Alt-Space S` |
+| Select symbol references | `grR` (also `Alt-Space h`) |
+| Format selection / document | `gq` / `:format`, or set `auto-format` to format on save |
 | Inlay hints | enable with `display-inlay-hints` (see below) |
 
 ## Configuration

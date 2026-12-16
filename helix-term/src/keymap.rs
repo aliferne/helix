@@ -449,7 +449,7 @@ mod tests {
         // Assumes that `ge` is in default keymap
         assert_eq!(
             keymap.search(&[key!('g'), key!('e')]).unwrap(),
-            &KeyTrie::MappableCommand(MappableCommand::goto_last_line),
+            &KeyTrie::MappableCommand(MappableCommand::move_prev_word_end),
             "Old leaves in subnode should be present in merged node"
         );
 

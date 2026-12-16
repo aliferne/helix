@@ -2,6 +2,7 @@ pub(crate) mod dap;
 pub(crate) mod lsp;
 pub(crate) mod syntax;
 pub(crate) mod typed;
+pub(crate) mod vim;
 
 pub use dap::*;
 use futures_util::FutureExt;
@@ -18,6 +19,7 @@ use tui::{
     widgets::Cell,
 };
 pub use typed::*;
+pub use vim::*;
 
 use helix_core::{
     char_idx_at_visual_offset,
@@ -618,6 +620,53 @@ impl MappableCommand {
         goto_prev_tabstop, "Goto next snippet placeholder",
         rotate_selections_first, "Make the first selection your primary one",
         rotate_selections_last, "Make the last selection your primary one",
+        vim_delete, "Vim delete operator",
+        vim_change, "Vim change operator",
+        vim_yank, "Vim yank operator",
+        vim_indent, "Vim indent operator",
+        vim_unindent, "Vim unindent operator",
+        vim_upper, "Vim uppercase operator",
+        vim_lower, "Vim lowercase operator",
+        vim_swap_case, "Vim swap-case operator",
+        vim_delete_to_eol, "Vim delete to end of line",
+        vim_change_to_eol, "Vim change to end of line",
+        vim_change_line, "Vim change line",
+        vim_yank_line, "Vim yank line",
+        vim_delete_char, "Vim delete character",
+        vim_delete_char_before, "Vim delete character before cursor",
+        vim_substitute_char, "Vim substitute character",
+        vim_visual_line, "Vim visual line mode",
+        vim_visual_char, "Vim visual character mode",
+        vim_visual_block, "Vim visual block mode",
+        vim_visual_last, "Vim reselect last visual selection",
+        vim_visual_left, "Vim visual move left",
+        vim_visual_right, "Vim visual move right",
+        vim_visual_up, "Vim visual move up",
+        vim_visual_down, "Vim visual move down",
+        vim_visual_line_start, "Vim visual go to line start",
+        vim_visual_first_nonwhitespace, "Vim visual go to first non-blank",
+        vim_visual_line_end, "Vim visual go to line end",
+        vim_visual_first_line, "Vim visual go to first line",
+        vim_visual_last_line, "Vim visual go to last line",
+        vim_visual_word_next_start, "Vim visual next word start",
+        vim_visual_word_prev_start, "Vim visual previous word start",
+        vim_visual_word_next_end, "Vim visual next word end",
+        vim_visual_word_next_long_start, "Vim visual next WORD start",
+        vim_visual_word_prev_long_start, "Vim visual previous WORD start",
+        vim_visual_word_next_long_end, "Vim visual next WORD end",
+        vim_visual_block_insert, "Vim visual block insert",
+        vim_visual_block_append, "Vim visual block append",
+        vim_add_cursor_next, "Vim add cursor on next occurrence",
+        vim_add_cursor_prev, "Vim remove cursor and go to previous occurrence",
+        vim_skip_cursor, "Vim skip current occurrence",
+        vim_cancel, "Vim cancel/leave visual or multi-cursor mode",
+        vim_record_macro, "Vim record macro",
+        vim_replay_macro, "Vim replay macro",
+        vim_toggle_case_char, "Vim toggle case of character",
+        vim_replace_char, "Vim replace characters",
+        vim_visual_paste, "Vim visual paste replacing selection",
+        vim_select_textobject_inner, "Vim select inside text object",
+        vim_select_textobject_around, "Vim select around text object",
     );
 }
 
@@ -3993,6 +4042,9 @@ fn open_above(cx: &mut Context) {
 }
 
 fn normal_mode(cx: &mut Context) {
+    if cx.editor.mode == Mode::Select {
+        vim_exit_visual(cx);
+    }
     cx.editor.enter_normal_mode();
 }
 
@@ -4150,6 +4202,7 @@ fn select_mode(cx: &mut Context) {
 fn exit_select_mode(cx: &mut Context) {
     if cx.editor.mode == Mode::Select {
         cx.editor.mode = Mode::Normal;
+        vim_clear_visual_state();
     }
 }
 
@@ -6276,6 +6329,64 @@ fn goto_prev_entry(cx: &mut Context) {
     goto_ts_object_impl(cx, "entry", Direction::Backward)
 }
 
+fn textobject_range(
+    doc: &Document,
+    loader: &helix_core::syntax::Loader,
+    range: Range,
+    objtype: textobject::TextObject,
+    ch: char,
+    count: usize,
+) -> Range {
+    let text = doc.text().slice(..);
+
+    let textobject_treesitter = |obj_name: &str, range: Range| -> Range {
+        let Some(syntax) = doc.syntax() else {
+            return range;
+        };
+        textobject::textobject_treesitter(text, range, objtype, obj_name, syntax, loader, count)
+    };
+
+    let textobject_change = |range: Range| -> Range {
+        let Some(diff_handle) = doc.diff_handle() else {
+            return range;
+        };
+        let diff = diff_handle.load();
+        let line = range.cursor_line(text);
+        let hunk_idx = if let Some(hunk_idx) = diff.hunk_at(line as u32, false) {
+            hunk_idx
+        } else {
+            return range;
+        };
+        let hunk = diff.nth_hunk(hunk_idx).after;
+
+        let start = text.line_to_char(hunk.start as usize);
+        let end = text.line_to_char(hunk.end as usize);
+        Range::new(start, end).with_direction(range.direction())
+    };
+
+    match ch {
+        'w' => textobject::textobject_word(text, range, objtype, count, false),
+        'W' => textobject::textobject_word(text, range, objtype, count, true),
+        't' => textobject_treesitter("class", range),
+        'f' => textobject_treesitter("function", range),
+        'a' => textobject_treesitter("parameter", range),
+        'c' => textobject_treesitter("comment", range),
+        'T' => textobject_treesitter("test", range),
+        'e' => textobject_treesitter("entry", range),
+        'x' => textobject_treesitter("xml-element", range),
+        'p' => textobject::textobject_paragraph(text, range, objtype, count),
+        'm' => {
+            textobject::textobject_pair_surround_closest(doc.syntax(), text, range, objtype, count)
+        }
+        'g' => textobject_change(range),
+        // TODO: cancel new ranges if inconsistent surround matches across lines
+        ch if !ch.is_ascii_alphanumeric() => {
+            textobject::textobject_pair_surround(doc.syntax(), text, range, objtype, ch, count)
+        }
+        _ => range,
+    }
+}
+
 fn select_textobject_around(cx: &mut Context) {
     select_textobject(cx, textobject::TextObject::Around);
 }
@@ -6290,76 +6401,18 @@ fn select_textobject(cx: &mut Context, objtype: textobject::TextObject) {
     cx.on_next_key(move |cx, event| {
         cx.editor.autoinfo = None;
         if let Some(ch) = event.char() {
-            let textobject = move |editor: &mut Editor| {
-                let (view, doc) = current!(editor);
-                let loader = editor.syn_loader.load();
-                let text = doc.text().slice(..);
-
-                let textobject_treesitter = |obj_name: &str, range: Range| -> Range {
-                    let Some(syntax) = doc.syntax() else {
-                        return range;
-                    };
-                    textobject::textobject_treesitter(
-                        text, range, objtype, obj_name, syntax, &loader, count,
-                    )
-                };
-
-                if ch == 'g' && doc.diff_handle().is_none() {
-                    editor.set_status("Diff is not available in current buffer");
-                    return;
-                }
-
-                let textobject_change = |range: Range| -> Range {
-                    let diff_handle = doc.diff_handle().unwrap();
-                    let diff = diff_handle.load();
-                    let line = range.cursor_line(text);
-                    let hunk_idx = if let Some(hunk_idx) = diff.hunk_at(line as u32, false) {
-                        hunk_idx
-                    } else {
-                        return range;
-                    };
-                    let hunk = diff.nth_hunk(hunk_idx).after;
-
-                    let start = text.line_to_char(hunk.start as usize);
-                    let end = text.line_to_char(hunk.end as usize);
-                    Range::new(start, end).with_direction(range.direction())
-                };
-
-                let selection = doc.selection(view.id).clone().transform(|range| {
-                    match ch {
-                        'w' => textobject::textobject_word(text, range, objtype, count, false),
-                        'W' => textobject::textobject_word(text, range, objtype, count, true),
-                        't' => textobject_treesitter("class", range),
-                        'f' => textobject_treesitter("function", range),
-                        'a' => textobject_treesitter("parameter", range),
-                        'c' => textobject_treesitter("comment", range),
-                        'T' => textobject_treesitter("test", range),
-                        'e' => textobject_treesitter("entry", range),
-                        'x' => textobject_treesitter("xml-element", range),
-                        'p' => textobject::textobject_paragraph(text, range, objtype, count),
-                        'm' => textobject::textobject_pair_surround_closest(
-                            doc.syntax(),
-                            text,
-                            range,
-                            objtype,
-                            count,
-                        ),
-                        'g' => textobject_change(range),
-                        // TODO: cancel new ranges if inconsistent surround matches across lines
-                        ch if !ch.is_ascii_alphanumeric() => textobject::textobject_pair_surround(
-                            doc.syntax(),
-                            text,
-                            range,
-                            objtype,
-                            ch,
-                            count,
-                        ),
-                        _ => range,
-                    }
-                });
-                doc.set_selection(view.id, selection);
-            };
-            cx.editor.apply_motion(textobject);
+            if ch == 'g' && current_ref!(cx.editor).1.diff_handle().is_none() {
+                cx.editor
+                    .set_status("Diff is not available in current buffer");
+                return;
+            }
+            let loader = cx.editor.syn_loader.load();
+            let (view, doc) = current!(cx.editor);
+            let selection = doc
+                .selection(view.id)
+                .clone()
+                .transform(|range| textobject_range(doc, &loader, range, objtype, ch, count));
+            doc.set_selection(view.id, selection);
         }
     });
 

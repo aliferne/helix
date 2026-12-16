@@ -2602,6 +2602,132 @@ fn refresh_config(
     Ok(())
 }
 
+fn normal(cx: &mut compositor::Context, args: Args, event: PromptEvent) -> anyhow::Result<()> {
+    if event != PromptEvent::Validate {
+        return Ok(());
+    }
+
+    let cmd = args.join(" ");
+    let cmd = cmd.trim_start();
+    if cmd.is_empty() {
+        return Ok(());
+    }
+
+    let mut chars = cmd.chars();
+    let op = chars.next().unwrap();
+    let rest: String = chars.collect();
+
+    let (view, doc) = current!(cx.editor);
+    let text = doc.text();
+    let rope = text.slice(..);
+
+    let mut lines = Vec::new();
+    for range in doc.selection(view.id).iter() {
+        let (start, end) = range.line_range(rope);
+        for line in start..=end {
+            lines.push(line);
+        }
+    }
+    lines.sort_unstable();
+    lines.dedup();
+    if lines.is_empty() {
+        return Ok(());
+    }
+
+    let line_ending = doc.line_ending.as_str().to_string();
+    let mut changes: Vec<(usize, usize, Option<Tendril>)> = Vec::new();
+
+    for &line in &lines {
+        if line >= rope.len_lines() {
+            continue;
+        }
+        let line_start = rope.line_to_char(line);
+        let line_end = line_end_char_index(&rope, line);
+        match op {
+            'A' => {
+                if !rest.is_empty() {
+                    changes.push((line_end, line_end, Some(Tendril::from(rest.as_str()))));
+                }
+            }
+            'I' => {
+                let offset = rope
+                    .line(line)
+                    .first_non_whitespace_char()
+                    .unwrap_or_else(|| line_end.saturating_sub(line_start));
+                let pos = line_start + offset;
+                if !rest.is_empty() {
+                    changes.push((pos, pos, Some(Tendril::from(rest.as_str()))));
+                }
+            }
+            'i' => {
+                if !rest.is_empty() {
+                    changes.push((line_start, line_start, Some(Tendril::from(rest.as_str()))));
+                }
+            }
+            'a' => {
+                let pos = if line_start < line_end {
+                    graphemes::next_grapheme_boundary(rope, line_start)
+                } else {
+                    line_start
+                };
+                if !rest.is_empty() {
+                    changes.push((pos, pos, Some(Tendril::from(rest.as_str()))));
+                }
+            }
+            'o' => {
+                let insert = format!("{}{}", line_ending, rest);
+                changes.push((line_end, line_end, Some(Tendril::from(insert.as_str()))));
+            }
+            'O' => {
+                let insert = format!("{}{}", rest, line_ending);
+                changes.push((line_start, line_start, Some(Tendril::from(insert.as_str()))));
+            }
+            'x' => {
+                if line_start < line_end {
+                    let end = graphemes::next_grapheme_boundary(rope, line_start);
+                    changes.push((line_start, end, None));
+                }
+            }
+            'D' => {
+                if line_start < line_end {
+                    changes.push((line_start, line_end, None));
+                }
+            }
+            's' => {
+                if line_start < line_end {
+                    let end = graphemes::next_grapheme_boundary(rope, line_start);
+                    let replacement = if rest.is_empty() {
+                        None
+                    } else {
+                        Some(Tendril::from(rest.as_str()))
+                    };
+                    changes.push((line_start, end, replacement));
+                } else if !rest.is_empty() {
+                    changes.push((line_start, line_start, Some(Tendril::from(rest.as_str()))));
+                }
+            }
+            'r' => {
+                if rest.chars().count() == 1 && line_start < line_end {
+                    let end = graphemes::next_grapheme_boundary(rope, line_start);
+                    changes.push((line_start, end, Some(Tendril::from(rest.as_str()))));
+                }
+            }
+            _ => {
+                bail!("unsupported :normal command: '{}'", cmd);
+            }
+        }
+    }
+
+    if changes.is_empty() {
+        return Ok(());
+    }
+    changes.sort_by_key(|(from, _, _)| *from);
+    let transaction = Transaction::change(doc.text(), changes.into_iter());
+    doc.apply(&transaction, view.id);
+    doc.append_changes_to_history(view);
+    Ok(())
+}
+
 fn append_output(
     cx: &mut compositor::Context,
     args: Args,
@@ -3016,6 +3142,18 @@ const WRITE_NO_CODE_ACTIONS_FLAG: Flag = Flag {
 };
 
 pub const TYPABLE_COMMAND_LIST: &[TypableCommand] = &[
+    TypableCommand {
+        name: "normal",
+        aliases: &["norm", "normal!", "norm!"],
+        doc: "Execute Vim normal-mode commands on each line in the range (e.g. `:'<,'>normal A;`).",
+        fun: normal,
+        completer: CommandCompleter::none(),
+        signature: Signature {
+            positionals: (0, Some(1)),
+            raw_after: Some(0),
+            ..Signature::DEFAULT
+        },
+    },
     TypableCommand {
         name: "exit",
         aliases: &["x", "xit"],
@@ -4134,11 +4272,197 @@ pub static TYPABLE_COMMAND_MAP: LazyLock<HashMap<&'static str, &'static TypableC
             .collect()
     });
 
+#[derive(Clone, Copy)]
+enum VimRangeAddress {
+    VisualStart,
+    VisualEnd,
+    Current,
+    Last,
+    Number(usize),
+}
+
+#[derive(Clone, Copy)]
+enum VimRangeExpr {
+    All,
+    Single(VimRangeAddress),
+    Pair(VimRangeAddress, VimRangeAddress),
+}
+
+fn vim_parse_address(input: &str) -> Option<(VimRangeAddress, &str)> {
+    if let Some(rest) = input.strip_prefix("'<") {
+        Some((VimRangeAddress::VisualStart, rest))
+    } else if let Some(rest) = input.strip_prefix("'>") {
+        Some((VimRangeAddress::VisualEnd, rest))
+    } else if let Some(rest) = input.strip_prefix('.') {
+        Some((VimRangeAddress::Current, rest))
+    } else if let Some(rest) = input.strip_prefix('$') {
+        Some((VimRangeAddress::Last, rest))
+    } else if input.starts_with(|c: char| c.is_ascii_digit()) {
+        let len = input
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(input.len());
+        let line = input[..len].parse::<usize>().ok()?;
+        Some((
+            VimRangeAddress::Number(line.saturating_sub(1)),
+            &input[len..],
+        ))
+    } else {
+        None
+    }
+}
+
+fn vim_parse_range_prefix(input: &str) -> Option<(VimRangeExpr, &str)> {
+    let input = input.trim_start();
+    if let Some(rest) = input.strip_prefix('%') {
+        return Some((VimRangeExpr::All, rest.trim_start()));
+    }
+    let (first, rest) = vim_parse_address(input)?;
+    let rest_trimmed = rest.trim_start();
+    if let Some(after_sep) = rest_trimmed
+        .strip_prefix(',')
+        .or_else(|| rest_trimmed.strip_prefix(';'))
+    {
+        let after_sep = after_sep.trim_start();
+        if after_sep.is_empty() || after_sep.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            return Some((
+                VimRangeExpr::Pair(first, VimRangeAddress::Current),
+                rest_trimmed,
+            ));
+        }
+        let (second, rest2) = vim_parse_address(after_sep)?;
+        Some((VimRangeExpr::Pair(first, second), rest2.trim_start()))
+    } else {
+        Some((VimRangeExpr::Single(first), rest.trim_start()))
+    }
+}
+
+fn vim_last_line(text: &RopeSlice) -> usize {
+    if text.len_lines() > 1 && text.line(text.len_lines() - 1).len_chars() == 0 {
+        text.len_lines().saturating_sub(2)
+    } else {
+        text.len_lines().saturating_sub(1)
+    }
+}
+
+fn vim_resolve_address(editor: &Editor, addr: VimRangeAddress) -> usize {
+    let view = editor.tree.get(editor.tree.focus);
+    let doc = &editor.documents[&view.doc];
+    let text = doc.text().slice(..);
+    let last_line = vim_last_line(&text);
+    let current_line = doc.selection(view.id).primary().cursor_line(text);
+    match addr {
+        VimRangeAddress::VisualStart => super::get_visual_line_range()
+            .map(|(start, _)| start)
+            .unwrap_or(current_line),
+        VimRangeAddress::VisualEnd => super::get_visual_line_range()
+            .map(|(_, end)| end)
+            .unwrap_or(current_line),
+        VimRangeAddress::Current => current_line,
+        VimRangeAddress::Last => last_line,
+        VimRangeAddress::Number(line) => line.min(last_line),
+    }
+    .min(last_line)
+}
+
+fn vim_resolve_range(editor: &Editor, expr: VimRangeExpr) -> (usize, usize) {
+    let view = editor.tree.get(editor.tree.focus);
+    let doc = &editor.documents[&view.doc];
+    let text = doc.text().slice(..);
+    let last_line = vim_last_line(&text);
+    match expr {
+        VimRangeExpr::All => (0, last_line),
+        VimRangeExpr::Single(addr) => {
+            let line = vim_resolve_address(editor, addr).min(last_line);
+            (line, line)
+        }
+        VimRangeExpr::Pair(a, b) => {
+            let a = vim_resolve_address(editor, a).min(last_line);
+            let b = vim_resolve_address(editor, b).min(last_line);
+            (a.min(b), a.max(b))
+        }
+    }
+}
+
+fn vim_select_line_range(cx: &mut compositor::Context, start: usize, end: usize) {
+    let scrolloff = cx.editor.config().scrolloff;
+    let (view, doc) = current!(cx.editor);
+    let text = doc.text().slice(..);
+    let last_line = vim_last_line(&text);
+    let start = start.min(last_line);
+    let end = end.min(last_line).max(start);
+    let start_pos = text.line_to_char(start);
+    let end_pos = if end + 1 < text.len_lines() {
+        text.line_to_char(end + 1)
+    } else {
+        text.len_chars()
+    };
+    doc.set_selection(view.id, Selection::single(start_pos, end_pos));
+    cx.editor.mode = Mode::Normal;
+    view.ensure_cursor_in_view(doc, scrolloff);
+}
+
+fn vim_write_shell_command(input: &str) -> Option<&str> {
+    let (command, rest, _) = command_line::split(input);
+    if matches!(command, "w" | "write") {
+        let rest = rest.trim_start();
+        if let Some(cmd) = rest.strip_prefix('!') {
+            return Some(cmd.trim_start());
+        }
+    }
+    None
+}
+
+fn vim_run_write_shell(cx: &mut compositor::Context, cmd: &str, input_text: String) {
+    let shell = cx.editor.config().shell.clone();
+    let cmd = cmd.to_string();
+    let callback = async move {
+        let input = Rope::from(input_text);
+        let output = super::shell_impl_async(&shell, &cmd, Some(input))
+            .await?
+            .to_string();
+        let call: job::Callback = Callback::EditorCompositor(Box::new(
+            move |editor: &mut Editor, compositor: &mut Compositor| {
+                if !output.trim().is_empty() {
+                    let contents = ui::Markdown::new(
+                        format!("```sh\n{}\n```", output.trim_end()),
+                        editor.syn_loader.clone(),
+                    );
+                    let popup = Popup::new("shell", contents).position(Some(
+                        helix_core::Position::new(editor.cursor().0.unwrap_or_default().row, 2),
+                    ));
+                    compositor.replace_or_push("shell", popup);
+                } else {
+                    editor.set_status("Shell command run");
+                }
+            },
+        ));
+        Ok(call)
+    };
+    cx.jobs.callback(callback);
+}
+
+fn execute_command_text(
+    cx: &mut compositor::Context,
+    input: &str,
+    event: PromptEvent,
+) -> anyhow::Result<()> {
+    let (command, rest, _) = command_line::split(input);
+    if command.is_empty() {
+        return Ok(());
+    }
+    match typed::TYPABLE_COMMAND_MAP.get(command) {
+        Some(cmd) => execute_command(cx, cmd, rest, event),
+        None if event == PromptEvent::Validate => Err(anyhow!("no such command: '{command}'")),
+        None => Ok(()),
+    }
+}
+
 fn execute_command_line(
     cx: &mut compositor::Context,
     input: &str,
     event: PromptEvent,
 ) -> anyhow::Result<()> {
+    let input = input.trim_start();
     let (command, rest, _) = command_line::split(input);
     if command.is_empty() {
         return Ok(());
@@ -4150,11 +4474,66 @@ fn execute_command_line(
         return execute_command(cx, cmd, command, event);
     }
 
-    match typed::TYPABLE_COMMAND_MAP.get(command) {
-        Some(cmd) => execute_command(cx, cmd, rest, event),
-        None if event == PromptEvent::Validate => Err(anyhow!("no such command: '{command}'")),
-        None => Ok(()),
+    if let Some((range_expr, after_range)) = vim_parse_range_prefix(input) {
+        let after = after_range.trim_start();
+        if after.is_empty() {
+            return Ok(());
+        }
+        if event != PromptEvent::Validate {
+            return Ok(());
+        }
+        let (start, end) = vim_resolve_range(cx.editor, range_expr);
+        vim_select_line_range(cx, start, end);
+
+        // Vim filter: `:'<,'>!cmd` replaces the range with the command output.
+        if let Some(shell_cmd) = after.strip_prefix('!') {
+            let shell_cmd = shell_cmd.trim_start();
+            if shell_cmd.is_empty() {
+                bail!("missing shell command");
+            }
+            shell(cx, shell_cmd, &ShellBehavior::Replace);
+            return Ok(());
+        }
+
+        // Vim write-to-shell: `:'<,'>w !cmd` sends the range to a shell command.
+        if let Some(shell_cmd) = vim_write_shell_command(after) {
+            if shell_cmd.is_empty() {
+                bail!("missing shell command");
+            }
+            let input_text = {
+                let view = cx.editor.tree.get(cx.editor.tree.focus);
+                let doc = &cx.editor.documents[&view.doc];
+                let text = doc.text().slice(..);
+                doc.selection(view.id)
+                    .slices(text)
+                    .map(|slice| slice.to_string())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            vim_run_write_shell(cx, shell_cmd, input_text);
+            return Ok(());
+        }
+
+        return execute_command_text(cx, after, event);
     }
+
+    // Vim write-to-shell without a range: `:w !cmd` sends the whole selection/buffer.
+    if event == PromptEvent::Validate {
+        if let Some(shell_cmd) = vim_write_shell_command(input) {
+            if shell_cmd.is_empty() {
+                bail!("missing shell command");
+            }
+            let input_text = {
+                let view = cx.editor.tree.get(cx.editor.tree.focus);
+                let doc = &cx.editor.documents[&view.doc];
+                doc.text().to_string()
+            };
+            vim_run_write_shell(cx, shell_cmd, input_text);
+            return Ok(());
+        }
+    }
+
+    execute_command_text(cx, input, event)
 }
 
 pub(super) fn execute_command(
@@ -4180,6 +4559,31 @@ pub(super) fn execute_command(
 pub(super) fn command_mode(cx: &mut Context) {
     // Keep the register selected before `:` (as in `"a:yank-join`) for the typed command.
     let register = cx.register;
+
+    // Vim visual selection: record `'<` / `'>` marks and prefill `:'<,'>`.
+    let visual_range = if cx.editor.mode() == Mode::Select {
+        let (view, doc) = current_ref!(cx.editor);
+        let text = doc.text().slice(..);
+        let mut start = usize::MAX;
+        let mut end = 0usize;
+        for range in doc.selection(view.id).iter() {
+            let (range_start, range_end) = range.line_range(text);
+            start = start.min(range_start);
+            end = end.max(range_end);
+        }
+        if start == usize::MAX {
+            None
+        } else {
+            Some((start, end))
+        }
+    } else {
+        None
+    };
+    if let Some((start, end)) = visual_range {
+        super::set_visual_line_range(start, end);
+        cx.editor.mode = Mode::Normal;
+    }
+
     let mut prompt = Prompt::new(
         ":".into(),
         Some(':'),
@@ -4195,8 +4599,12 @@ pub(super) fn command_mode(cx: &mut Context) {
     );
     prompt.doc_fn = Box::new(command_line_doc);
 
-    // Calculate initial completion
-    prompt.recalculate_completion(cx.editor);
+    if visual_range.is_some() {
+        prompt.set_line("'<,'>".to_string(), cx.editor);
+    } else {
+        // Calculate initial completion
+        prompt.recalculate_completion(cx.editor);
+    }
     cx.push_layer(Box::new(prompt));
 }
 

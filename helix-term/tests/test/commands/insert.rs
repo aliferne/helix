@@ -8,7 +8,7 @@ async fn change_line_above_comment() -> anyhow::Result<()> {
         #[fn main() {}
         |]#// a comment
         "},
-        ":lang rust<ret>c",
+        ":lang rust<ret><A-c>",
         indoc! {"\
         #[
         |]#// a comment
@@ -176,7 +176,7 @@ async fn insert_newline_trim_trailing_whitespace() -> anyhow::Result<()> {
 async fn insert_newline_trim_whitespace_to_previous_selection() -> anyhow::Result<()> {
     test((
         indoc! {"\"#[a|]# #(a|)# #(a|)#\""},
-        "c<ret>",
+        "<A-c><ret>",
         indoc! {"\"\n#[\n|]##(\n|)##(\"|)#"},
     ))
     .await?;
@@ -692,12 +692,12 @@ async fn test_indent_with_spaces() -> anyhow::Result<()> {
                   FROM table
                  WHERE condition]#
             "},
-            "<gt>",
+            "v<gt>",
             indoc! {"\
                 -- comment
-                    #[|SELECT *
+                    #[S|]#ELECT *
                     FROM table
-                    WHERE condition]#
+                    WHERE condition
             "},
         ),
     ];

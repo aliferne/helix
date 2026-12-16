@@ -6,6 +6,7 @@ mod insert;
 mod movement;
 mod reverse_selection_contents;
 mod rotate_selection_contents;
+mod vim;
 mod workspace_edit;
 mod write;
 
@@ -17,7 +18,7 @@ async fn search_selection_detect_word_boundaries_at_eof() -> anyhow::Result<()> 
             #[o|]#ne
             two
             three"},
-        "gej*h",
+        "Gj*h",
         indoc! {"\
             one
             two
@@ -38,7 +39,7 @@ async fn test_selection_duplication() -> anyhow::Result<()> {
             ipsum
             dolor
             "},
-        "CC",
+        "<A-j><A-j>",
         indoc! {"\
             #(lo|)#rem
             #(ip|)#sum
@@ -54,7 +55,7 @@ async fn test_selection_duplication() -> anyhow::Result<()> {
             ipsum
             dolor
             "},
-        "CC",
+        "<A-j><A-j>",
         indoc! {"\
             #(|lo)#rem
             #(|ip)#sum
@@ -97,7 +98,7 @@ async fn test_selection_duplication() -> anyhow::Result<()> {
             #[testitem|]#
             test
             "},
-        "C",
+        "<A-j>",
         indoc! {"\
             #[testitem|]#
             test
@@ -111,7 +112,7 @@ async fn test_selection_duplication() -> anyhow::Result<()> {
             #[test|]#
             test
             "},
-        "C",
+        "<A-j>",
         indoc! {"\
             #(test|)#
             #[test|]#
@@ -136,7 +137,7 @@ async fn test_goto_file_impl() -> anyhow::Result<()> {
     // Single selection
     test_key_sequence(
         &mut AppBuilder::new().with_file(file.path(), None).build()?,
-        Some("ione.js<esc>%gf"),
+        Some("ione.js<esc><A-%>gf"),
         Some(&|app| {
             assert_eq!(1, match_paths(app, vec!["one.js"]));
         }),
@@ -147,7 +148,7 @@ async fn test_goto_file_impl() -> anyhow::Result<()> {
     // Multiple selection
     test_key_sequence(
         &mut AppBuilder::new().with_file(file.path(), None).build()?,
-        Some("ione.js<ret>two.js<esc>%<A-s>gf"),
+        Some("ione.js<ret>two.js<esc><A-%><A-N>gf"),
         Some(&|app| {
             assert_eq!(2, match_paths(app, vec!["one.js", "two.js"]));
         }),
@@ -158,7 +159,7 @@ async fn test_goto_file_impl() -> anyhow::Result<()> {
     // Cursor on first quote
     test_key_sequence(
         &mut AppBuilder::new().with_file(file.path(), None).build()?,
-        Some("iimport 'one.js'<esc>B;gf"),
+        Some("iimport 'one.js'<esc>B<A-;>gf"),
         Some(&|app| {
             assert_eq!(1, match_paths(app, vec!["one.js"]));
         }),
@@ -180,7 +181,7 @@ async fn test_goto_file_impl() -> anyhow::Result<()> {
     // ';' is behind the path
     test_key_sequence(
         &mut AppBuilder::new().with_file(file.path(), None).build()?,
-        Some("iimport 'one.js';<esc>B;gf"),
+        Some("iimport 'one.js';<esc>B<A-;>gf"),
         Some(&|app| {
             assert_eq!(1, match_paths(app, vec!["one.js"]));
         }),
@@ -191,7 +192,7 @@ async fn test_goto_file_impl() -> anyhow::Result<()> {
     // allow numeric values in path
     test_key_sequence(
         &mut AppBuilder::new().with_file(file.path(), None).build()?,
-        Some("iimport 'one123.js'<esc>B;gf"),
+        Some("iimport 'one123.js'<esc>B<A-;>gf"),
         Some(&|app| {
             assert_eq!(1, match_paths(app, vec!["one123.js"]));
         }),
@@ -210,7 +211,7 @@ async fn test_multi_selection_paste() -> anyhow::Result<()> {
             #(|ipsum)#
             #(|dolor)#
             "},
-        "yp",
+        "<A-y>p",
         indoc! {"\
             lorem#[|lorem]#
             ipsum#(|ipsum)#
@@ -231,7 +232,7 @@ async fn test_multi_selection_shell_commands() -> anyhow::Result<()> {
             #(|ipsum)#
             #(|dolor)#
             "},
-        "|echo foo<ret>",
+        "<A-space>|echo foo<ret>",
         indoc! {"\
             #[|foo]#
             #(|foo)#
@@ -303,7 +304,7 @@ async fn test_undo_redo() -> anyhow::Result<()> {
     // * <C-i>       Jump forward to line 1.
     test((
         "#[|]#",
-        "[<space><C-s>kduU<C-o><C-i>",
+        "[<space><C-s>k<A-d>uU<C-o><C-i>",
         "#[|]#",
         LineFeedHandling::AsIs,
     ))
@@ -331,7 +332,7 @@ async fn test_extend_line() -> anyhow::Result<()> {
             dolor
             
             "},
-        "x2x",
+        "gH2gH",
         indoc! {"\
             #[lorem
             ipsum
@@ -348,7 +349,7 @@ async fn test_extend_line() -> anyhow::Result<()> {
             ipsum
             
             "},
-        "2x",
+        "2gH",
         indoc! {"\
             #[lorem
             ipsum\n|]#
@@ -421,7 +422,7 @@ async fn test_character_info() -> anyhow::Result<()> {
 #[tokio::test(flavor = "multi_thread")]
 async fn test_delete_char_backward() -> anyhow::Result<()> {
     // don't panic when deleting overlapping ranges
-    test(("#(x|)# #[x|]#", "c<space><backspace><esc>", "#[\n|]#")).await?;
+    test(("#(x|)# #[x|]#", "<A-c><space><backspace><esc>", "#[\n|]#")).await?;
     test((
         "#( |)##( |)#a#( |)#axx#[x|]#a",
         "li<backspace><esc>",
@@ -511,7 +512,7 @@ async fn test_insert_with_indent() -> anyhow::Result<()> {
     // insert_at_line_start
     test((
         INPUT,
-        ":lang rust<ret>%<A-s>I",
+        ":lang rust<ret><A-%><A-N>I",
         indoc! { "
             #[f|]#n foo() {
                 #(i|)#f let Some(_) = None {
@@ -531,7 +532,7 @@ async fn test_insert_with_indent() -> anyhow::Result<()> {
     // insert_at_line_end
     test((
         INPUT,
-        ":lang rust<ret>%<A-s>A",
+        ":lang rust<ret><A-%><A-N>A",
         indoc! { "
             fn foo() {#[\n|]#
                 if let Some(_) = None {#(\n|)#
@@ -859,7 +860,7 @@ async fn test_toggle_comments_inside_comment_injection() -> anyhow::Result<()> {
         indoc! {"\
             // #[a|]#bc
         "},
-        ":lang rust<ret><C-c>",
+        ":lang rust<ret>gcc",
         indoc! {"\
             #[a|]#bc
         "},
@@ -873,7 +874,7 @@ async fn test_toggle_comments_inside_comment_injection() -> anyhow::Result<()> {
         indoc! {"\
             /// #[a|]#bc
         "},
-        ":lang rust<ret><C-c>",
+        ":lang rust<ret>gcc",
         indoc! {"\
             #[a|]#bc
         "},
@@ -885,7 +886,7 @@ async fn test_toggle_comments_inside_comment_injection() -> anyhow::Result<()> {
         indoc! {"\
             //! #[a|]#bc
         "},
-        ":lang rust<ret><C-c>",
+        ":lang rust<ret>gcc",
         indoc! {"\
             #[a|]#bc
         "},
@@ -898,7 +899,7 @@ async fn test_toggle_comments_inside_comment_injection() -> anyhow::Result<()> {
         indoc! {"\
             #[l|]#et x = 5;
         "},
-        ":lang rust<ret><C-c>",
+        ":lang rust<ret>gcc",
         indoc! {"\
             // #[l|]#et x = 5;
         "},
@@ -998,7 +999,7 @@ fn foo() {
             e|]#
             f
             "},
-        "s\\n<ret>r,",
+        "<A-s>\\n<ret>r,",
         "a#[,|]#b#(,|)#c#(,|)#d#(,|)#e\nf\n",
     ))
     .await?;
@@ -1010,11 +1011,11 @@ fn foo() {
 async fn macro_play_within_macro_record() -> anyhow::Result<()> {
     // <https://github.com/helix-editor/helix/issues/12697>
     //
-    // * `"aQihello<esc>Q` record a macro to register 'a' which inserts "hello"
-    // * `Q"aq<space>world<esc>Q` record a macro to the default macro register which plays the
+    // * `qaihello<esc>q` record a macro to register 'a' which inserts "hello"
+    // * `qb@ai<space>world<esc>q` record a macro to register 'b' which plays the
     //   macro in register 'a' and then inserts " world"
-    // * `%d` clear the buffer
-    // * `q` replay the macro in the default macro register
+    // * `<A-%><A-d>` clear the buffer
+    // * `@b` replay the macro in register 'b'
     // * `i<ret>` add a newline at the end
     //
     // The inner macro in register 'a' should replay within the outer macro exactly once to insert
@@ -1023,7 +1024,7 @@ async fn macro_play_within_macro_record() -> anyhow::Result<()> {
         indoc! {"\
             #[|]#
         "},
-        r#""aQihello<esc>QQ"aqi<space>world<esc>Q%dqi<ret>"#,
+        r#"qaihello<esc>qqb@ai<space>world<esc>q<A-%><A-d>@bi<ret>"#,
         indoc! {"\
             hello world
             #[|]#"},
@@ -1043,7 +1044,7 @@ async fn global_search_with_multibyte_chars() -> anyhow::Result<()> {
             ]#
             "},
         // start global search
-        " /«十分に長い マルチバイトキャラクター列» で検索<ret><esc>",
+        "<A-space>/«十分に長い マルチバイトキャラクター列» で検索<ret><esc>",
         indoc! {"\
             // Hello world!
             // #[|
@@ -1064,7 +1065,7 @@ async fn align_selections_with_varying_columns() -> anyhow::Result<()> {
             IIIII
             IIIIIIIII
         "},
-        r"%sI<ret>&gg",
+        r"<A-%><A-s>I<ret><A-&>gg",
         indoc! {r"
             #[I|]#    I  II I
             I    I  II IIIII

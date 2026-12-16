@@ -10,6 +10,8 @@ function or block of code.
 
 - `ma` - Select around the object (`va` in Vim, `<alt-a>` in Kakoune)
 - `mi` - Select inside the object (`vi` in Vim, `<alt-i>` in Kakoune)
+- `va<object>` / `vi<object>` - Vim-style visual textobjects in select mode
+  (for example `vif`, `vaf`, `viw`)
 
 | Key after `mi` or `ma` | Textobject selected      |
 | ---                    | ---                      |

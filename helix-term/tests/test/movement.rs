@@ -22,16 +22,16 @@ async fn insert_mode_cursor_position() -> anyhow::Result<()> {
 /// Range direction is preserved when escaping insert mode to normal
 #[tokio::test(flavor = "multi_thread")]
 async fn insert_to_normal_mode_cursor_position() -> anyhow::Result<()> {
-    test(("#[f|]#oo\n", "vll<A-;><esc>", "#[|foo]#\n")).await?;
+    test(("#[f|]#oo\n", "vll<A-'><esc>", "#[f|]#oo\n")).await?;
     test((
         indoc! {"\
                 #[f|]#oo
                 #(b|)#ar"
         },
-        "vll<A-;><esc>",
+        "vll<A-'><esc>",
         indoc! {"\
-                #[|foo]#
-                #(|bar)#"
+                #[f|]#oo
+                #(b|)#ar"
         },
     ))
     .await?;
@@ -636,7 +636,7 @@ async fn find_char_line_ending() -> anyhow::Result<()> {
             two
             three"
         },
-        "f<ret>2t<ret>ghT<ret>F<ret>",
+        "f<ret>2t<ret>0T<ret>F<ret>",
         indoc! {
             "\
             one#[|
@@ -887,7 +887,7 @@ async fn shrink_selection_after_edit() -> anyhow::Result<()> {
         AppBuilder::new().with_file("foo.rs", None),
         (
             "let x = foo(#[b|]#ar);\n",
-            "<A-o>ggIzzzz<esc>%<A-i>",
+            "<A-o>ggIzzzz<esc><A-%><A-i>",
             "#[zzzzlet x = foo(bar);|]#\n",
         ),
     )

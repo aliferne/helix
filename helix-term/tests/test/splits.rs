@@ -150,7 +150,7 @@ async fn test_changes_in_splits_apply_to_all_views() -> anyhow::Result<()> {
     // was not updated and after the `kd` step, pointed outside of the document.
     test((
         "#[|]#",
-        "<C-w>v[<space><C-s><C-w>wkd<C-w>qd",
+        "<C-w>v[<space><C-s><C-w>wk<A-d><C-w>qd",
         "#[|]#",
         LineFeedHandling::AsIs,
     ))
@@ -187,7 +187,7 @@ async fn test_changes_in_splits_apply_to_all_views() -> anyhow::Result<()> {
     // * %d           Clean up the buffer.
     test((
         "#[|]#",
-        "3[<space><C-w>v<C-s><C-w>wuu3[<space><C-w>q%d",
+        "3[<space><C-w>v<C-s><C-w>wuu3[<space><C-w>q<A-%><A-d>",
         "#[|]#",
         LineFeedHandling::AsIs,
     ))
@@ -206,7 +206,7 @@ async fn test_changes_in_splits_jumplist_sync() -> anyhow::Result<()> {
     // selection on "test" (which was deleted in the other view).
     test((
         "#[test|]#",
-        "<C-w>sgf<C-w>wd<C-w>w<C-o><C-w>qd",
+        "<C-w>sgf<C-w>w<A-d><C-w>w<C-o><C-w>qd",
         "#[|]#",
         LineFeedHandling::AsIs,
     ))
@@ -230,7 +230,7 @@ async fn test_reload_all_with_split_jumplist() -> anyhow::Result<()> {
 
     test_key_sequence(
         &mut app,
-        Some("<C-w>s]<space>%2Gms/:rla<ret>%J<C-w>q"),
+        Some("<C-w>s]<space><A-%>2Gms/:rla<ret><A-%>J<C-w>q"),
         Some(&|app| {
             helpers::assert_status_not_error(&app.editor);
         }),

@@ -5,6 +5,11 @@ use super::{KeyTrie, Mode};
 use helix_core::hashmap;
 
 pub fn default() -> HashMap<Mode, KeyTrie> {
+    // The default normal-mode keymap follows Vim/Neovim conventions wherever
+    // there is a direct counterpart. Helix's selection-first model is kept, so
+    // Helix-specific commands that have no Vim equivalent stay available on
+    // their original keys (or on an Alt/leader alternative when the Vim key is
+    // too important to give up).
     let normal = keymap!({ "Normal mode"
         "h" | "left" => move_char_left,
         "j" | "down" => move_visual_line_down,
@@ -15,16 +20,28 @@ pub fn default() -> HashMap<Mode, KeyTrie> {
         "f" => find_next_char,
         "T" => till_prev_char,
         "F" => find_prev_char,
-        "r" => replace,
+        ";" => repeat_last_motion,
+        "r" => vim_replace_char,
         "R" => replace_with_yanked,
-        "A-." =>  repeat_last_motion,
+        "A-." => repeat_last_motion,
 
-        "~" => switch_case,
+        "~" => vim_toggle_case_char,
         "`" => switch_to_lowercase,
         "A-`" => switch_to_uppercase,
 
+        // Vim line motions: 0, ^, $, Home, End
+        "0" => goto_line_start,
+        "^" => goto_first_nonwhitespace,
+        "$" => goto_line_end,
         "home" => goto_line_start,
         "end" => goto_line_end,
+
+        // Vim screen motions: H, M, L
+        "H" => goto_window_top,
+        "M" => goto_window_center,
+        "L" => goto_window_bottom,
+        // Vim LSP hover documentation
+        "K" => hover,
 
         "w" => move_next_word_start,
         "b" => move_prev_word_start,
@@ -34,31 +51,55 @@ pub fn default() -> HashMap<Mode, KeyTrie> {
         "B" => move_prev_long_word_start,
         "E" => move_next_long_word_end,
 
-        "v" => select_mode,
-        "G" => goto_line,
+        "v" => vim_visual_char,
+        "V" => vim_visual_line,
+        "C-v" => vim_visual_block,
+        "G" => goto_last_line,
         "g" => { "Goto"
             "g" => goto_file_start,
+            "G" => goto_line,
+            "v" => vim_visual_last,
             "|" => goto_column,
-            "e" => goto_last_line,
-            "f" => goto_file,
-            "h" => goto_line_start,
+            "e" => move_prev_word_end,
+            "E" => move_prev_long_word_end,
+            "f" | "x" => goto_file,
+            "h" => select_mode,
+            "H" => extend_line,
             "l" => goto_line_end,
             "s" => goto_first_nonwhitespace,
             "d" => goto_definition,
             "D" => goto_declaration,
             "y" => goto_type_definition,
-            "r" => goto_reference,
             "i" => goto_implementation,
-            "t" => goto_window_top,
-            "c" => goto_window_center,
-            "b" => goto_window_bottom,
+            "O" => lsp_or_syntax_symbol_picker,
+            "c" => { "Comment"
+                "c" => toggle_comments,
+            },
+            "u" => vim_lower,
+            "U" => vim_upper,
+            "~" => vim_swap_case,
+            "q" => format_selections,
+            "r" => { "LSP / references"
+                "n" => rename_symbol,
+                "a" => code_action,
+                "r" => goto_reference,
+                "R" => select_references_to_symbol_under_cursor,
+                "i" => goto_implementation,
+                "t" => goto_type_definition,
+                "d" => goto_definition,
+                "D" => goto_declaration,
+                "y" => goto_type_definition,
+            },
             "a" => goto_last_accessed_file,
             "m" => goto_last_modified_file,
             "n" => goto_next_buffer,
             "p" => goto_previous_buffer,
+            "t" => goto_window_top,
+            "b" => goto_window_bottom,
             "k" => move_line_up,
             "j" => move_line_down,
             "." => goto_last_modification,
+            ";" => goto_last_modification,
             "w" => goto_word,
         },
         ":" => command_mode,
@@ -70,22 +111,33 @@ pub fn default() -> HashMap<Mode, KeyTrie> {
         "o" => open_below,
         "O" => open_above,
 
-        "d" => delete_selection,
+        // Vim operators (wait for a motion or text object, e.g. ciw, d$, yy).
+        "d" => vim_delete,
+        "c" => vim_change,
         "A-d" => delete_selection_noyank,
-        "c" => change_selection,
         "A-c" => change_selection_noyank,
+        "x" => vim_delete_char,
+        "X" => vim_delete_char_before,
+        "D" => vim_delete_to_eol,
+        "C" => vim_change_to_eol,
+        "S" => vim_change_line,
+        "Y" => vim_yank_line,
 
-        "C" => copy_selection_on_next_line,
+        // Multi-cursor helpers (Helix-specific; re-homed around Vim keys).
+        "A-j" => copy_selection_on_next_line,
         "A-C" => copy_selection_on_prev_line,
+        "A-k" => keep_selections,
+        "A-K" => remove_selections,
 
-
-        "s" => select_regex,
-        "A-s" => split_selection_on_newline,
+        // Helix multi-cursor helpers.
+        "s" => vim_substitute_char,
+        "A-s" => select_regex,
+        "A-S" => split_selection,
+        "A-N" => split_selection_on_newline,
         "A-minus" => merge_selections,
-        "A-_" => merge_consecutive_selections,
-        "S" => split_selection,
-        ";" => collapse_selection,
-        "A-;" => flip_selections,
+        "A-M" => merge_consecutive_selections,
+        "A-;" => collapse_selection,
+        "A-'" => flip_selections,
         "A-o" | "A-up" => expand_selection,
         "A-i" | "A-down" => shrink_selection,
         "A-I" | "A-S-down" => select_all_children,
@@ -95,9 +147,9 @@ pub fn default() -> HashMap<Mode, KeyTrie> {
         "A-b" => move_parent_node_start,
         "A-a" => select_all_siblings,
 
-        "%" => select_all,
-        "x" => extend_line_below,
-        "X" => extend_to_line_bounds,
+        "%" => match_brackets,
+        "A-%" => select_all,
+        "A-X" => extend_to_line_bounds,
         "A-x" => shrink_to_line_bounds,
 
         "m" => { "Match"
@@ -147,35 +199,36 @@ pub fn default() -> HashMap<Mode, KeyTrie> {
         "A-*" => search_selection,
 
         "u" => undo,
+        "C-r" => redo,
         "U" => redo,
         "A-u" => earlier,
         "A-U" => later,
 
-        "y" => yank,
+        "y" => vim_yank,
+        "A-y" => yank,
         // yank_all
         "p" => paste_after,
         // paste_all
         "P" => paste_before,
 
-        "Q" => record_macro,
-        "q" => replay_macro,
+        "C-n" => vim_add_cursor_next,
+        "C-p" => vim_add_cursor_prev,
 
-        ">" => indent,
-        "<" => unindent,
+        "q" => vim_record_macro,
+        "@" => vim_replay_macro,
+
+        ">" => vim_indent,
+        "<" => vim_unindent,
         "=" => format_selections,
         "J" => join_selections,
         "A-J" => join_selections_space,
-        "K" => keep_selections,
-        "A-K" => remove_selections,
 
         "," => keep_primary_selection,
         "A-," => remove_primary_selection,
 
-        // "q" => record_macro,
-        // "Q" => replay_macro,
-
-        "&" => align_selections,
-        "_" => trim_selections,
+        "A-&" => align_selections,
+        "_" => goto_first_nonwhitespace,
+        "A-_" => trim_selections,
 
         "(" => rotate_selections_backward,
         ")" => rotate_selections_forward,
@@ -213,16 +266,14 @@ pub fn default() -> HashMap<Mode, KeyTrie> {
             },
         },
 
-        // move under <space>c
-        "C-c" => toggle_comments,
-
-        // z family for save/restore/combine from/to sels from register
+        "C-c" => vim_cancel,
 
         "C-i" | "tab" => jump_forward, // tab == <C-i>
         "C-o" => jump_backward,
         "C-s" => save_selection,
 
-        "space" => { "Space"
+        "space" => move_char_right,
+        "A-space" => { "Space"
             "f" => file_picker,
             "F" => file_picker_in_current_directory,
             "e" => file_explorer,
@@ -292,6 +343,7 @@ pub fn default() -> HashMap<Mode, KeyTrie> {
             "C" => toggle_block_comments,
             "A-c" => toggle_line_comments,
             "?" => command_palette,
+            "|" => shell_pipe,
         },
         "z" => { "View"
             "z" | "c" => align_view_center,
@@ -329,11 +381,11 @@ pub fn default() -> HashMap<Mode, KeyTrie> {
         },
 
         "\"" => select_register,
-        "|" => shell_pipe,
+        "|" => goto_column,
         "A-|" => shell_pipe_to,
         "!" => shell_insert_output,
         "A-!" => shell_append_output,
-        "$" => shell_keep_pipe,
+        "A-$" => shell_keep_pipe,
         "C-z" => suspend,
 
         "C-a" => increment,
@@ -341,17 +393,45 @@ pub fn default() -> HashMap<Mode, KeyTrie> {
     });
     let mut select = normal.clone();
     select.merge_nodes(keymap!({ "Select mode"
-        "h" | "left" => extend_char_left,
-        "j" | "down" => extend_visual_line_down,
-        "k" | "up" => extend_visual_line_up,
-        "l" | "right" => extend_char_right,
+        "h" | "left" => vim_visual_left,
+        "j" | "down" => vim_visual_down,
+        "k" | "up" => vim_visual_up,
+        "l" | "right" => vim_visual_right,
+        "space" => vim_visual_right,
 
-        "w" => extend_next_word_start,
-        "b" => extend_prev_word_start,
-        "e" => extend_next_word_end,
-        "W" => extend_next_long_word_start,
-        "B" => extend_prev_long_word_start,
-        "E" => extend_next_long_word_end,
+        "C-n" => vim_add_cursor_next,
+        "C-p" => vim_add_cursor_prev,
+        "C-x" => vim_skip_cursor,
+        "C-c" => vim_cancel,
+
+        // Vim visual-mode operators act directly on the selection.
+        "d" | "D" | "x" | "X" => delete_selection,
+        "c" | "C" | "s" => change_selection,
+        "y" => yank,
+        "p" | "P" => vim_visual_paste,
+        ">" => indent,
+        "<" => unindent,
+        "u" => switch_to_lowercase,
+        "U" => switch_to_uppercase,
+        "~" => switch_case,
+        "o" => flip_selections,
+        "r" => replace,
+        "I" => vim_visual_block_insert,
+        "A" => vim_visual_block_append,
+        "v" => vim_visual_char,
+        "V" => vim_visual_line,
+        "C-v" => vim_visual_block,
+
+        "w" => vim_visual_word_next_start,
+        "b" => vim_visual_word_prev_start,
+        "e" => vim_visual_word_next_end,
+        "W" => vim_visual_word_next_long_start,
+        "B" => vim_visual_word_prev_long_start,
+        "E" => vim_visual_word_next_long_end,
+
+        // Vim visual-mode text objects: va<obj> / vi<obj>
+        "a" => vim_select_textobject_around,
+        "i" => vim_select_textobject_inner,
 
         "A-e" => extend_parent_node_end,
         "A-b" => extend_parent_node_start,
@@ -364,22 +444,31 @@ pub fn default() -> HashMap<Mode, KeyTrie> {
         "T" => extend_till_prev_char,
         "F" => extend_prev_char,
 
-        "home" => extend_to_line_start,
-        "end" => extend_to_line_end,
+        "0" | "home" => vim_visual_line_start,
+        "^" => vim_visual_first_nonwhitespace,
+        "$" | "end" => vim_visual_line_end,
+        "G" => vim_visual_last_line,
         "esc" => exit_select_mode,
 
-        "v" => normal_mode,
         "g" => { "Goto"
-            "g" => extend_to_file_start,
+            "g" => vim_visual_first_line,
+            "G" => vim_visual_first_line,
             "|" => extend_to_column,
-            "e" => extend_to_last_line,
-            "k" => extend_line_up,
-            "j" => extend_line_down,
+            "e" => extend_prev_word_end,
+            "E" => extend_prev_long_word_end,
+            "h" => normal_mode,
+            "k" => vim_visual_up,
+            "j" => vim_visual_down,
             "w" => extend_to_word,
+            "c" => toggle_comments,
+            "u" => switch_to_lowercase,
+            "U" => switch_to_uppercase,
+            "~" => switch_case,
         },
     }));
     let insert = keymap!({ "Insert mode"
         "esc" => normal_mode,
+        "C-c" => normal_mode,
 
         "C-s" => commit_undo_checkpoint,
         "C-x" => completion,

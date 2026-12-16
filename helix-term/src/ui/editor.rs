@@ -155,7 +155,7 @@ impl EditorView {
                 overlays.push(tabstops);
             }
             overlays.push(Self::doc_selection_highlights(
-                editor.mode(),
+                editor,
                 doc,
                 view,
                 theme,
@@ -529,13 +529,14 @@ impl EditorView {
 
     /// Get highlight spans for selections in a document view.
     pub fn doc_selection_highlights(
-        mode: Mode,
+        editor: &Editor,
         doc: &Document,
         view: &View,
         theme: &Theme,
         cursor_shape_config: &CursorShapeConfig,
         is_terminal_focused: bool,
     ) -> OverlayHighlights {
+        let mode = editor.mode();
         let text = doc.text().slice(..);
         let selection = doc.selection(view.id);
         let primary_idx = selection.primary_index();
@@ -572,6 +573,28 @@ impl EditorView {
         .unwrap_or(base_primary_cursor_scope);
 
         let mut spans = Vec::new();
+        // Vim normal mode shows only cursors, never a selection highlight. The
+        // selection itself is still used internally for motions and operators.
+        if mode == Mode::Normal {
+            for (i, range) in selection.iter().enumerate() {
+                let selection_is_primary = i == primary_idx;
+                let cursor_scope = if selection_is_primary {
+                    primary_cursor_scope
+                } else {
+                    cursor_scope
+                };
+                let pos = range.cursor(text);
+                if pos >= text.len_chars() {
+                    if !selection_is_primary || (cursor_is_block && is_terminal_focused) {
+                        spans.push((cursor_scope, pos..pos + 1));
+                    }
+                    continue;
+                }
+                let end = next_grapheme_boundary(text, pos);
+                spans.push((cursor_scope, pos..end));
+            }
+            return OverlayHighlights::Heterogenous { highlights: spans };
+        }
         for (i, range) in selection.iter().enumerate() {
             let selection_is_primary = i == primary_idx;
             let (cursor_scope, selection_scope) = if selection_is_primary {
@@ -960,6 +983,11 @@ impl EditorView {
                     // we can repeat the side effect.
                     self.last_insert.0 = command.clone();
                     self.last_insert.1.clear();
+                    // Non-Vim insert commands become the newest change for dot repeat.
+                    // Vim change operators record their own repeat state.
+                    if !command.name().starts_with("vim_") {
+                        commands::vim_clear_last_change();
+                    }
                 }
             }
 
@@ -1029,45 +1057,54 @@ impl EditorView {
             // special handling for repeat operator
             (key!('.'), _) if self.keymaps.pending().is_empty() => {
                 for _ in 0..cxt.editor.count.map_or(1, NonZeroUsize::into) {
-                    // first execute whatever put us into insert mode
-                    self.last_insert.0.execute(cxt);
-                    let mut last_savepoint = None;
-                    let mut last_request_savepoint = None;
-                    // then replay the inputs
-                    for key in self.last_insert.1.clone() {
-                        match key {
-                            InsertEvent::Key(key) => self.insert_mode(cxt, key),
-                            InsertEvent::CompletionApply {
-                                trigger_offset,
-                                changes,
-                            } => {
-                                let (view, doc) = current!(cxt.editor);
+                    let replay_insert = if commands::vim_has_last_change() {
+                        let enters_insert = commands::vim_last_change_enters_insert();
+                        commands::vim_repeat_last_change(cxt);
+                        enters_insert
+                    } else {
+                        // first execute whatever put us into insert mode
+                        self.last_insert.0.execute(cxt);
+                        true
+                    };
+                    if replay_insert {
+                        let mut last_savepoint = None;
+                        let mut last_request_savepoint = None;
+                        // then replay the inputs
+                        for key in self.last_insert.1.clone() {
+                            match key {
+                                InsertEvent::Key(key) => self.insert_mode(cxt, key),
+                                InsertEvent::CompletionApply {
+                                    trigger_offset,
+                                    changes,
+                                } => {
+                                    let (view, doc) = current!(cxt.editor);
 
-                                if let Some(last_savepoint) = last_savepoint.as_deref() {
-                                    doc.restore(view, last_savepoint, true);
+                                    if let Some(last_savepoint) = last_savepoint.as_deref() {
+                                        doc.restore(view, last_savepoint, true);
+                                    }
+
+                                    let text = doc.text().slice(..);
+                                    let cursor = doc.selection(view.id).primary().cursor(text);
+
+                                    let shift_position = |pos: usize| -> usize {
+                                        (pos + cursor).saturating_sub(trigger_offset)
+                                    };
+
+                                    let tx = Transaction::change(
+                                        doc.text(),
+                                        changes.iter().cloned().map(|(start, end, t)| {
+                                            (shift_position(start), shift_position(end), t)
+                                        }),
+                                    );
+                                    doc.apply(&tx, view.id);
                                 }
-
-                                let text = doc.text().slice(..);
-                                let cursor = doc.selection(view.id).primary().cursor(text);
-
-                                let shift_position = |pos: usize| -> usize {
-                                    (pos + cursor).saturating_sub(trigger_offset)
-                                };
-
-                                let tx = Transaction::change(
-                                    doc.text(),
-                                    changes.iter().cloned().map(|(start, end, t)| {
-                                        (shift_position(start), shift_position(end), t)
-                                    }),
-                                );
-                                doc.apply(&tx, view.id);
-                            }
-                            InsertEvent::TriggerCompletion => {
-                                last_savepoint = take(&mut last_request_savepoint);
-                            }
-                            InsertEvent::RequestCompletion => {
-                                let (view, doc) = current!(cxt.editor);
-                                last_request_savepoint = Some(doc.savepoint(view));
+                                InsertEvent::TriggerCompletion => {
+                                    last_savepoint = take(&mut last_request_savepoint);
+                                }
+                                InsertEvent::RequestCompletion => {
+                                    let (view, doc) = current!(cxt.editor);
+                                    last_request_savepoint = Some(doc.savepoint(view));
+                                }
                             }
                         }
                     }
@@ -1500,6 +1537,18 @@ impl Component for EditorView {
                 cx.editor.status_msg = None;
 
                 let mode = cx.editor.mode();
+                let mode_before = mode;
+                // Snapshot visual selections before the key that exits Select mode,
+                // so Vim's `gv` can restore the selection as it was before an
+                // operator/prompt modified it.
+                let visual_snapshot = if mode == Mode::Select {
+                    commands::vim_visual_snapshot(cx.editor)
+                } else {
+                    None
+                };
+                // `.` changes the mode to Insert while replaying the insertion; that
+                // must not discard the recorded insert keys needed by the next `.`.
+                let is_dot_repeat = key == key!('.') && self.keymaps.pending().is_empty();
 
                 if !self.on_next_key(OnKeyCallbackKind::PseudoPending, &mut cx, key) {
                     match mode {
@@ -1554,6 +1603,20 @@ impl Component for EditorView {
                             }
                         }
                         mode => self.command_mode(mode, &mut cx, key),
+                    }
+                }
+
+                if mode_before != Mode::Insert && cx.editor.mode() == Mode::Insert && !is_dot_repeat
+                {
+                    self.last_insert.1.clear();
+                }
+
+                if mode_before == Mode::Select && cx.editor.mode() != Mode::Select {
+                    commands::vim_commit_visual_selection(visual_snapshot);
+                    if cx.editor.mode() == Mode::Normal {
+                        commands::vim_finish_visual_mode(cx.editor);
+                    } else {
+                        commands::vim_clear_visual_state();
                     }
                 }
 

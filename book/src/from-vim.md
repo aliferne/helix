@@ -1,5 +1,14 @@
 # Migrating from Vim
 
+- [Quick mapping table](#quick-mapping-table)
+  - [Motions](#motions)
+  - [Editing](#editing)
+  - [Search and replace](#search-and-replace)
+  - [LSP and Neovim built-in plugins](#lsp-and-neovim-built-in-plugins)
+  - [Text objects, surround and comments](#text-objects-surround-and-comments)
+  - [Windows, buffers and pickers](#windows-buffers-and-pickers)
+  - [Macros and registers](#macros-and-registers)
+- [Helix-specific differences](#helix-specific-differences)
 - [Delete/Change Commands](#deletechange-commands)
 - [Navigation](#navigation)
 - [Line Deletes](#line-deletes)
@@ -13,33 +22,233 @@ going to act on (a word, a paragraph, a line, etc.) is selected first and the
 action itself (delete, change, yank, etc.) comes second. A cursor is simply a
 single width selection.
 
-*Note:* As Helix is inspired by Vim and [Kakoune](https://github.com/mawww/kakoune), the keybindings are similar but also have some differences. The content of this page is inspired by [Kakoune Wiki](https://github.com/mawww/kakoune/wiki/Migrating-from-Vim).
+**This branch remaps Helix's default keymap to follow Vim/Neovim conventions**
+for all features that have a direct Vim/Neovim counterpart, including the
+built-in Neovim 0.11 LSP mappings (`grn`, `gra`, `grr`, `gO`, ...), Comment.nvim
+style commenting, and the default `vim-unimpaired`-style `[`/`]` motions.
+
+In addition to plain key remapping, Helix now implements Vim operator-pending
+commands (`d`, `c`, `y`, `>`, `<`, `g~`, `gu`, `gU`) with motions, counts and
+text objects, so `ciw`, `diw`, `caw`, `cw`, `dd`, `yy`, `D`, `C`, `S`, `yaw`,
+`ci(`, `ci"`, `dfx`, `d2j`, `2dd`, etc. work as expected. `.` repeats the last
+Vim change (including inserted text for changes such as `ciwfoo<esc>`).
+Visual mode has all three Vim variants: characterwise `v`, linewise `V`, and
+blockwise `Ctrl-v`, with `d`, `c`, `y`, `p`, `x`, `>`, `<`, `u`, `U`, `~`,
+`I`/`A` (block insert/append), `o`, `r` and text objects. `Ctrl-n`/`Ctrl-p`/
+`Ctrl-x`/`Ctrl-c` provide vim-multiple-cursors style multi-cursor selection.
+Macros use Vim's native `q{reg}` ... `q` and `@{reg}` / `@@` syntax.
+
+Normal mode renders only cursors (no selection highlight); the selection
+highlight is shown in visual mode (`v`/`V`/`Ctrl-v`) and while Helix's
+selection-first commands are used. Helix's own pickers and minor modes are
+available under the `Alt-Space` leader (<kbd>Alt</kbd>+<kbd>Space</kbd>); Space
+itself remains Vim's "move right". Helix's selection-first machinery remains
+underneath all Vim operators, and Helix-specific multi-cursor helpers stay on
+Alt keys.
+
+*Note:* As Helix is inspired by Vim and [Kakoune](https://github.com/mawww/kakoune), some Helix-specific bindings are still different. The content of this page is inspired by [Kakoune Wiki](https://github.com/mawww/kakoune/wiki/Migrating-from-Vim).
 
 NOTE: Unlike vim, `f`, `F`, `t` and `T` are not confined to the current line.
+
+## Quick mapping table
+
+### Motions
+
+| Vim / Neovim | Helix in this branch | Notes |
+| --- | --- | --- |
+| `h j k l` | `h j k l` | same |
+| `w b e W B E` | `w b e W B E` | same |
+| `ge` / `gE` | `ge` / `gE` | previous word / WORD end |
+| `0` / `^` / `$` | `0` / `^` / `$` | line start / first non-blank / line end |
+| `gg` / `G` | `gg` / `G` | file start / last line (`gG` opens the line prompt) |
+| `H` / `M` / `L` | `H` / `M` / `L` | top / middle / bottom of the screen |
+| `f` `F` `t` `T` | `f` `F` `t` `T` | unlike Vim, not limited to current line |
+| `;` | `;` | repeat last motion (`Alt-.` is still an alias) |
+| `%` | `%` | matching bracket |
+| `\|` | `\|` | go to column |
+| `Ctrl-b` / `Ctrl-f` | `Ctrl-b` / `Ctrl-f` | page up / page down |
+| `Ctrl-d` / `Ctrl-u` | `Ctrl-d` / `Ctrl-u` | half page down / up |
+| `Ctrl-o` / `Ctrl-i` | `Ctrl-o` / `Ctrl-i` | jump backward / forward |
+| `g;` | `g;` or `g.` | last modification |
+| `gd` / `gD` / `gy` / `gi` | `gd` / `gD` / `gy` / `gi` | LSP definition / declaration / type / implementation |
+| `gf` / `gx` | `gf` / `gx` | go to file / URL under cursor |
+| `gh` / `gH` | `gh` / `gH` | enter select mode / select current line |
+
+### Editing
+
+| Vim / Neovim | Helix in this branch | Notes |
+| --- | --- | --- |
+| `i I a A o O` | `i I a A o O` | same |
+| `x` | `x` | delete char under cursor (supports count) |
+| `X` | `X` | delete char before cursor (supports count) |
+| `d` | `d` | delete operator — waits for motion/text object (`dd`, `dw`, `diw`) |
+| `D` | `D` | delete to end of line (`d$`) |
+| `c` | `c` | change operator — waits for motion/text object (`cc`, `cw`, `ciw`) |
+| `C` | `C` | change to end of line (`c$`) |
+| `s` | `s` | substitute char(s) under cursor and enter insert mode |
+| `S` | `S` | change current line (`cc`) |
+| `y` / `Y` | `y` / `Y` | yank operator (`yy`, `yiw`, `y$`) / yank line (`yy`) |
+| `p` / `P` | `p` / `P` | paste after / before |
+| `.` | `.` | repeat last change (Vim operator or insert) |
+| `r` | `r` | replace char(s) with typed char (supports count) |
+| `R` | `R` | replace selection with yanked text |
+| `~` / `gu` / `gU` / `g~` | `~` / `gu` / `gU` / `g~` | toggle char / lowercase / uppercase / swap-case operators (`gUiw`, `gUU`, `guu`) |
+| `u` / `Ctrl-r` | `u` / `Ctrl-r` | undo / redo (`U` is an alias for redo) |
+| `>` / `<` | `>` / `<` | indent/unindent operators (`>>`, `>j`, `<<`) ; select mode applies directly |
+| `=` | `=` or `gq` | format selection / LSP format |
+| `J` | `J` | join lines in selection |
+| `Ctrl-a` / `Ctrl-x` | `Ctrl-a` / `Ctrl-x` | increment / decrement |
+| `q` / `@` | `q{reg}` / `@{reg}` / `@@` | record into register / replay / repeat last macro |
+| `<C-n>` / `<C-p>` / `<C-x>` / `<C-c>` | same | multi-cursor: select word/next occurrence, remove last cursor, skip current match, leave multi-cursor |
+| `"+y` / `"+p` | `"+y` / `"+p` | Vim-style clipboard registers also work (`Alt-Space y`/`Alt-Space p` are aliases) |
+
+### Search and replace
+
+| Vim / Neovim | Helix in this branch | Notes |
+| --- | --- | --- |
+| `/` `?` `n` `N` | `/` `?` `n` `N` | same |
+| `*` | `*` | search selection as word |
+| `:%s/foo/bar/g` | `Alt-%` then `Alt-s` `foo<ret>` `cbar<esc>` | `Alt-%` selects whole file, `Alt-s` selects regex matches, `c` changes |
+| `:s/foo/bar/g` on selection | `Alt-s` `foo<ret>` `cbar<esc>,` | selection-first workflow; `s` is Vim substitute |
+
+### LSP and Neovim built-in plugins
+
+| Vim / Neovim | Helix in this branch | Notes |
+| --- | --- | --- |
+| `K` | `K` | hover documentation (`Alt-Space k` alias) |
+| `gd` / `gD` / `gy` / `gi` | `gd` / `gD` / `gy` / `gi` | go to definition / declaration / type / implementation |
+| `grn` | `grn` | rename symbol (`Alt-Space r` alias) |
+| `gra` | `gra` | code action (`Alt-Space a` alias) |
+| `grr` | `grr` | references (`Alt-Space h` selects references) |
+| `gri` / `grt` | `gri` / `grt` | implementation / type definition |
+| `gO` | `gO` | document symbols (`Alt-Space s` alias) |
+| `[d` / `]d` | `[d` / `]d` | previous / next diagnostic |
+| `[D` / `]D` | `[D` / `]D` | first / last diagnostic |
+| `gcc` (normal) / `gc` (visual) | `gcc` (normal) / `gc` (select) | comment toggle, Comment.nvim style |
+| `]f` `[f` `]t` `[t` `]a` `[a` `]c` `[c` | same | tree-sitter-unimpaired style moves |
+| `ds` / `cs` / `ys` (vim-surround) | `md` / `mr` / `ms` | Helix match-mode surround commands (`m` submenu) |
+
+### Text objects, surround and comments
+
+Vim text objects work both with operators in normal mode and in select mode:
+
+- `ciw`, `diw`, `caw`, `daw`, `cw`, `yiw`, `yaw`, `dip`, `yip`, `ci(`, `ci"`,
+  `di{`, `da[`, `cit`/`cat` (tag) — normal operator + text object
+- `vif`, `vaf`, `viw`, `vaw`, etc. — visual text objects in select mode
+- `gv` — reselect the last visual selection (and enter select mode); works
+  from normal mode or select mode
+- `ma<object>` / `mi<object>` — Helix's original match-mode text objects
+- `ms<char>` — add surround, `mr<old><new>` — replace surround,
+  `md<char>` — delete surround (`m` submenu)
+
+While a Vim operator or text object is pending, the runtime popup lists the
+available motions and text objects (including Vim aliases such as `b`/`B`/`t`).
+
+### Windows, buffers and pickers
+
+| Vim / Neovim | Helix in this branch | Notes |
+| --- | --- | --- |
+| `Ctrl-w s` / `Ctrl-w v` | same | horizontal / vertical split |
+| `Ctrl-w h/j/k/l` | same | move between splits |
+| `Ctrl-w w` | same | next window |
+| `Ctrl-w q` / `Ctrl-w o` | same | close / only window |
+| `gn` / `gp` (Helix) | `gn` / `gp` | next / previous buffer (pick them from the `Alt-Space` menu) |
+| `Alt-Space f` / `Alt-Space F` | same | file picker / cwd file picker |
+| `Alt-Space /` | same | global workspace search |
+| `Alt-Space e` | same | file explorer |
+| `Alt-Space d` / `Alt-Space D` | same | document / workspace diagnostics picker |
+
+### Macros and registers
+
+| Vim / Neovim | Helix in this branch | Notes |
+| --- | --- | --- |
+| `"a` | `"a` | select register `a` before yank/delete/paste |
+| `qa` ... `q` | `qa` ... `q` | record macro into register `a`; `qA` appends |
+| `@a` / `@@` | `@a` / `@@` | replay register `a` / repeat the last macro |
+| `"_` | `"_` | black-hole register |
+| `"+` / `"*` | `"+` / `"*` | system / primary clipboard |
+
+## Vim command-line ranges and Ex commands
+
+When a visual selection is active in select mode (`v` / `V`) and you press `:`,
+the command line is prefilled with `'<,'>` and the visual line range is stored
+for Vim's `'<` and `'>` marks. Supported range addresses include `'<`, `'>`,
+`%`, `.`, `$`, line numbers, and pairs such as `'<,'>`, `%`, or `1,5`.
+
+Supported Ex-style range commands include:
+
+| Vim command | Behaviour in this branch |
+| --- | --- |
+| `'<,'>normal A;` | Execute Vim normal-mode commands on every line in the range (`normal`/`norm`/`normal!`). Supports insertion commands (`A`, `I`, `i`, `a`, `o`, `O`), deletion (`x`, `D`, `s`, `r`). |
+| `'<,'>!tr a-z A-Z` | Filter the selected lines through a shell command, replacing the range with the command output (same as `:pipe`). |
+| `'<,'>pipe cmd` | Same filtering via Helix's existing `:pipe` command, now range-aware. |
+| `'<,'>w !cat` | Send the range (or whole buffer without a range) to a shell command as stdin and display its output in a popup. |
+| `:%normal A;` | Apply the normal command to every line in the file. |
+
+For example, select lines in visual mode and run `:'<,'>normal A;` to append `;`
+to each selected line, or `:'<,'>!cc -E -` to preprocess them through `cc -E`.
+Other range-aware typed commands use the selected line range as their Helix
+selection.
+
+## Helix-specific differences
+
+- **Selection-first underneath:** Helix always has a selection; a cursor is a
+  one-character selection. Vim operators are implemented on top so `d`/`c`/`y`
+  wait for a motion/text object in normal mode; in select mode (`v`/`V`) the
+  current selection is acted on directly.
+- **Regex selection is `Alt-s`:** `s` now behaves like Vim substitute
+  (change char(s) and enter insert). `Alt-s` selects regex matches for
+  multi-cursor editing, and `Alt-%` selects the whole file because `%` is
+  matched-bracket.
+- **Surround** stays in Helix's match mode (`ms`/`mr`/`md`) because Vim's
+  `ys`/`ds`/`cs` operator-pending style conflicts with Helix's built-in
+  surround commands; text objects such as `ci(`, `di"`, `da{` do work.
+- **Visual block mode and multi-cursor:** `Ctrl-v` enters true blockwise visual
+  mode, and `I`/`A` insert/append across the selected lines. In addition,
+  vim-multiple-cursors style bindings work in normal and visual mode:
+  `Ctrl-n` selects the word under the cursor / adds the next occurrence,
+  `Ctrl-p` removes the last cursor, `Ctrl-x` skips the current match and
+  `Ctrl-c` leaves multi-cursor/visual mode. Helix's own multi-cursor helpers
+  remain on Alt keys: `Alt-j` (add cursor below), `Alt-C` (add cursor above),
+  `Alt-k` / `Alt-K` (keep/remove selections matching regex), `Alt-S` (split
+  selection), `Alt-;` (collapse selection), `Alt-'` (flip selection), `Alt-X` /
+  `Alt-x` (line bounds).
+- **Normal mode has no selection highlight:** like Vim/Neovim, only a cursor is
+  drawn in normal mode; the selection colour appears in visual mode (`v`, `V`,
+  `Ctrl-v`) and while Helix selection-first commands are active.
+- **Named marks (`ma`), replace mode (`R`) and the full Ex command set** are
+  not implemented; visual marks `'<`/`'>` and range Ex commands (`:normal`,
+  `:!`, `:w !`) are supported as described above. Use `C-s`/`Alt-Space j`
+  jumplist for named locations, `:format`/`=` for formatting, `:reload`, etc.
+  `f`/`F`/`t`/`T` motions are not line-confined.
 
 ## Delete/Change Commands
 
 delete a word:
 * vim: `dw`
-* helix: `wd`
+* helix: `dw` (Vim operator-pending, also `diw`/`daw`)
 
 change a word:
-* vim: `cw`
-* helix: `ec` or `wc` (includes the whitespace after the word)
+* vim: `cw` / `ciw`
+* helix: `cw` / `ciw` (both Vim operator-pending; `cw` changes to word end, `ciw` changes inside the word)
 
 delete a character:
-* vim: `x`
-* helix: `d` or `;d` (`;` reduces the selection to a single char)
+* vim: `x` / `X`
+* helix: `x` / `X` (supports counts, e.g. `3x`)
 
 copy a line:
 * vim: `yy`
-* helix: `Xy` (`X` extends all selections to whole lines)
+* helix: `yy` (also `Y`); paste with `p`/`P`
+
+change a line:
+* vim: `cc` / `S`
+* helix: `cc` / `S` (Vim operator-pending)
 
 global replace:
 * vim: `:%s/word/replacement/g<ret>`
-* helix: `%sword<ret>creplacement<esc>`
+* helix: `Alt-%` `Alt-s` `word<ret>` `creplacement<esc>`
 
-Explanation: `%` selects the entire buffer, `s` opens a prompt for a regex, `<ret>` validates the regex and reduces the selection to each match (hence, all occurrences of word are selected). `c` deletes the selection contents and enter insert mode, replacement is typed and then `<esc>` goes back to normal mode.
+Explanation: `Alt-%` selects the entire buffer, `Alt-s` opens a prompt for a regex, `<ret>` validates the regex and reduces the selection to each match (hence, all occurrences of word are selected). `c` deletes the selection contents and enters insert mode, replacement is typed and then `<esc>` goes back to normal mode.
 
 ## Navigation
 
@@ -49,70 +258,70 @@ go to first line:
 
 go to last line:
 * vim: `G`
-* helix: `ge`
+* helix: `G`
 
 go to line start:
 * vim: `0`
-* helix: `gh`
+* helix: `0` (or `Home`)
 
 go to line first non-blank character:
 * vim: `^`
-* helix: `gs`
+* helix: `^`
 
 go to line end:
 * vim: `$`
-* helix: `gl`
+* helix: `$` (or `End`)
 
 jump to matching bracket:
 * vim: `%`
-* helix: `mm`
+* helix: `%` (also `mm`)
+
+jump to last modification:
+* vim: `g;`
+* helix: `g;` (also `g.`)
 
 ## Line Deletes
 
 delete to line end:
 * vim: `D`
-* helix: `vgld` or `t<ret>d`
-
-Note: `v` is used along with `gl` (go to line end), because [`gl` does not select text](https://github.com/helix-editor/helix/issues/1630).
-`t<ret>` selects "'til" the newline represented by `<ret>`.
+* helix: `D` (also `t<ret>d`)
 
 delete entire line:
 * vim: `dd`
-* helix: `xd`
+* helix: `dd` (Vim operator-pending; `Vd` in select mode also deletes the selected line)
 
-Note: `x` selects the entire line under the cursor
+Note: `2dd` deletes two lines, `yy`/`Y` yank the current line, and `cc`/`S`
+change it.
 
 ## Comment lines, Completion, Search
 
 auto complete:
-* vim: `C-p`
-* helix: `C-x`
+* vim: `C-x` / `C-n` / `C-p`
+* helix: `Ctrl-x` triggers completion; use `Ctrl-n`/`Ctrl-p` inside the menu
 
 comment lines:
-* vim: `gc`
-* helix: `Space-c`
+* vim: `gcc` (normal) / `gc` (visual)
+* helix: `gcc` (normal) / `gc` (select)
 
 search for the word under the cursor:
 * vim: `*`
-* helix: `A-o*n` (if there's a tree-sitter grammar or LSP) or `be*n`
-
-Explanation: if there's a grammar or LSP, `A-o` expands selection to the parent syntax node (which would be the word in our case). Then `*` uses the current selection as the search pattern, and `n` goes to the next occurrence. `b` selects to the beginning of the word, and `e` selects to the end of the word, effectively selecting the whole word.
+* helix: `*` (or `A-o*n` with tree-sitter/LSP, or `be*n` without)
 
 block selection:
 * vim: `C-v`, then expand your selection vertically and horizontally
-* helix: There's no "block selection" mode, so instead you'd use multiple cursors. Expand your block selection vertically by adding new cursors on the line below with `C`, and horizontally using standard movements
+* helix: `C-v` enters blockwise visual mode (`V` linewise, `v` characterwise); move with `h`/`j`/`k`/`l` or word motions, then use visual operators. `I`/`A` insert/append on every selected line. For multiple free cursors use `C-n`/`C-p`/`C-x`/`C-c` (vim-multiple-cursors style) or Helix's `Alt-j`/`Alt-C` helpers.
 
 search "foo" and replace with "bar" in the current selection:
 * vim: `:s/foo/bar/g<ret>`
-* helix: `sfoo<ret>cbar<esc>,`
+* helix: `Alt-sfoo<ret>cbar<esc>,`
 
-Explanation: `s` will open a prompt in the command line for a regex, and select all matches inside the selection (effectively adding a new cursor on each match). Pressing enter will then finalise this step, and allow the `c` to change the selections to "bar". When done, go back to normal mode with `<esc>`, and keep only the primary selection with `,` (remove all the additional cursors).
+Explanation: `Alt-s` opens a prompt in the command line for a regex, and selects all matches inside the selection (effectively adding a new cursor on each match). Pressing enter finalises this step, and `c` changes the selections to "bar". When done, `<esc>` returns to normal mode, and `,` keeps only the primary selection. (Bare `s` is now Vim's substitute command.)
 
 ## File actions
 
 select the whole file:
 * vim: `ggVG`
-* helix: `%`
+* helix: `Alt-%` (since `%` matches brackets in this branch)
 
 reload a file from disk:
 * vim: `:e<ret>`
@@ -120,13 +329,13 @@ reload a file from disk:
 
 run shell command:
 * vim: `:!command`
-* helix: `:sh command` (or `!command` to insert its output into the buffer)
+* helix: `:sh command` (or `!command` to insert its output into the buffer; `Alt-Space |` pipes selections through a shell command)
 
 setting a bookmark (bookmarking a location):
 * vim: `ma` to set bookmark with name a. Use `` `a `` to go back to this bookmarked location.
-* helix: there are no named bookmarks, but you can save a location in the jumplist with `C-s`, then jump back to that location by opening the jumplist picker with `<space>-j`, or back in the jumplist with `C-o` and forward with `C-i`
+* helix: there are no named bookmarks, but you can save a location in the jumplist with `C-s`, then jump back to that location by opening the jumplist picker with `Alt-Space j`, or back in the jumplist with `C-o` and forward with `C-i`
 
-Helix allows [some limited movement in `insert` mode](https://docs.helix-editor.com/keymap.html#insert-mode) without switching to `normal` mode.
+Helix allows [some limited movement in `insert` mode](https://docs.helix-editor.com/keymap.html#insert-mode) without switching to `normal` mode. `Ctrl-c` also leaves insert mode, like Vim.
 
 Unlike Vim, under Helix, the cursor shape is the same (block) in insert mode and normal mode by default.
 This can be adjusted in configuration:
@@ -135,6 +344,3 @@ This can be adjusted in configuration:
 [editor.cursor-shape]
 insert = "bar"
 ```
-
-> TODO: Mention textobjects, surround, registers
-
