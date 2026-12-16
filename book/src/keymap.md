@@ -221,9 +221,9 @@ Search commands all operate on the `/` register by default. To use a different r
 | `*`   | Use current selection as the search pattern, automatically wrapping with `\b` on word boundaries | `search_selection_detect_word_boundaries` |
 | `Alt-*` | Use current selection as the search pattern | `search_selection` |
 
-Matches of the active search pattern are highlighted in all visible views. Search
-is case-sensitive by default (Vim-compatible); set `editor.search.smart-case = true`
-to use smart-case matching.
+Matches of the active search pattern are highlighted in all visible views using
+the visual selection style (`ui.selection`). Search is case-sensitive by default
+(Vim-compatible); set `editor.search.smart-case = true` to use smart-case matching.
 
 ### Minor modes
 

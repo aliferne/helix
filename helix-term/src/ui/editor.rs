@@ -582,10 +582,10 @@ impl EditorView {
         if ranges.is_empty() {
             return None;
         }
+        // Match Vim's hlsearch: use the same background/highlight as a normal
+        // visual selection rather than an underline or subtle highlight scope.
         let highlight = theme
-            .find_highlight_exact("ui.search")
-            .or_else(|| theme.find_highlight_exact("ui.highlight"))
-            .or_else(|| theme.find_highlight_exact("ui.selection"))
+            .find_highlight_exact("ui.selection")
             .or_else(|| theme.find_highlight_exact("ui.cursor"))?;
         Some(OverlayHighlights::Homogeneous { highlight, ranges })
     }

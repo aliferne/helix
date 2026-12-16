@@ -4058,6 +4058,12 @@ fn normal_mode(cx: &mut Context) {
         vim_exit_visual(cx);
     }
     cx.editor.enter_normal_mode();
+    // Like Vim's `<Esc>`, cancel `<C-n>` multi-cursor selections that survived
+    // insert mode instead of requiring `,`. Other Helix multi-selections are
+    // left untouched.
+    if take_vim_multi_cursor() {
+        vim_collapse_selections(cx);
+    }
 }
 
 // Store a jump on the jumplist.

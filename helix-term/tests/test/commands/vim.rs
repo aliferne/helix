@@ -536,8 +536,17 @@ async fn vim_search_case_and_highlight() -> anyhow::Result<()> {
                         app.editor.config().search.smart_case,
                     )
                     .expect("search overlay");
+                    let selection_style = app
+                        .editor
+                        .theme
+                        .find_highlight_exact("ui.selection")
+                        .expect("ui.selection theme scope");
                     match overlay {
-                        helix_core::syntax::OverlayHighlights::Homogeneous { ranges, .. } => {
+                        helix_core::syntax::OverlayHighlights::Homogeneous {
+                            highlight,
+                            ranges,
+                        } => {
+                            assert_eq!(highlight, selection_style);
                             assert_eq!(ranges, vec![0..3, 8..11]);
                         }
                         _ => panic!("expected homogeneous search overlay"),
@@ -874,6 +883,24 @@ async fn vim_multi_cursor() -> anyhow::Result<()> {
         Some(&|app| {
             assert_eq!(app.editor.mode(), helix_view::document::Mode::Normal);
             let (view, doc) = helix_view::current_ref!(app.editor);
+            assert_eq!(doc.selection(view.id).len(), 1);
+        }),
+        false,
+    )
+    .await?;
+
+    // Leaving insert mode after multi-cursor editing also collapses to the
+    // primary cursor, so `<Esc>` cancels it without needing `,`.
+    let mut app = AppBuilder::new()
+        .with_input_text(with_marker("#[f|]#oo bar foo\n"))
+        .build()?;
+    test_key_sequence(
+        &mut app,
+        Some("<C-n><C-n>cqux<esc>"),
+        Some(&|app| {
+            assert_eq!(app.editor.mode(), helix_view::document::Mode::Normal);
+            let (view, doc) = helix_view::current_ref!(app.editor);
+            assert_eq!(doc.text().to_string(), "qux bar qux\n");
             assert_eq!(doc.selection(view.id).len(), 1);
         }),
         false,

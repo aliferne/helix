@@ -114,7 +114,8 @@ NOTE: Unlike vim, `f`, `F`, `t` and `T` are not confined to the current line.
 Search is case-sensitive by default like Vim (`editor.search.smart-case = false`);
 set `smart-case = true` to make lowercase patterns case-insensitive. The active
 search pattern is kept in the `/` register and highlighted in every visible
-view; cancelling the search prompt (`<esc>`) restores the previous highlight.
+view using the same selection highlight colour as visual mode (`ui.selection`);
+cancelling the search prompt (`<esc>`) restores the previous highlight.
 
 ### LSP and Neovim built-in plugins
 
@@ -213,13 +214,16 @@ selection.
   vim-multiple-cursors style bindings work in normal and visual mode:
   `Ctrl-n` selects the word under the cursor / adds the next occurrence,
   `Ctrl-p` removes the last cursor, `Ctrl-x` skips the current match and
-  `Ctrl-c` leaves multi-cursor/visual mode. Helix's own multi-cursor helpers
+  `Ctrl-c` leaves multi-cursor/visual mode. `<Esc>` also cancels multi-cursor
+  selections (including after leaving insert mode) and returns to a single
+  cursor, without needing Helix's `,`. Helix's own multi-cursor helpers
   remain on Alt keys: `Alt-j` (add cursor below), `Alt-C` (add cursor above),
   `Alt-k` / `Alt-K` (keep/remove selections matching regex), `Alt-S` (split
   selection), `Alt-;` (collapse selection), `Alt-'` (flip selection), `Alt-X` /
   `Alt-x` (line bounds).
 - **Normal mode has no selection highlight:** like Vim/Neovim, only a cursor is
-  drawn in normal mode; the selection colour appears in visual mode (`v`, `V`,
+  drawn in normal mode; the selection colour (`ui.selection`) appears in visual
+  mode (`v`, `V`,
   `Ctrl-v`) and while Helix selection-first commands are active.
 - **Named marks (`ma`), replace mode (`R`) and the full Ex command set** are
   not implemented; visual marks `'<`/`'>` and range Ex commands (`:normal`,

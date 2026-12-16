@@ -36,6 +36,18 @@ thread_local! {
     // Current visual-mode kind and, for line/block modes, the anchor/head coordinates.
     static VISUAL_STATE: RefCell<Option<VisualState>> = const { RefCell::new(None) };
     static LAST_MACRO_REGISTER: Cell<Option<char>> = const { Cell::new(None) };
+    // Whether the current multi-cursor selection was created by `<C-n>`-style
+    // vim-multiple-cursors commands. Esc only collapses these selections so
+    // Helix's own multi-selection workflows keep their existing behavior.
+    static VIM_MULTI_CURSOR: Cell<bool> = const { Cell::new(false) };
+}
+
+fn set_vim_multi_cursor(active: bool) {
+    VIM_MULTI_CURSOR.with(|cell| cell.set(active));
+}
+
+pub fn take_vim_multi_cursor() -> bool {
+    VIM_MULTI_CURSOR.with(|cell| cell.replace(false))
 }
 
 pub fn vim_clear_visual_state() {
@@ -108,6 +120,7 @@ pub fn vim_finish_visual_mode(editor: &mut Editor) {
         };
         doc.set_selection(view.id, Selection::point(pos));
     }
+    set_vim_multi_cursor(false);
     vim_clear_visual_state();
 }
 
@@ -1160,6 +1173,7 @@ pub fn vim_add_cursor_next(cx: &mut Context) {
         let head_col = end - text.line_to_char(head_line);
         doc.set_selection(view.id, Selection::single(start, end));
         cx.editor.mode = Mode::Select;
+        set_vim_multi_cursor(true);
         set_visual_state(Some(VisualState {
             kind: VisualKind::Char,
             anchor_line,
@@ -1200,6 +1214,7 @@ pub fn vim_add_cursor_next(cx: &mut Context) {
     if let Some((start, end)) = next {
         let new_selection = selection.push(Range::new(start, end));
         doc.set_selection(view.id, new_selection);
+        set_vim_multi_cursor(true);
     }
 }
 
@@ -1285,9 +1300,21 @@ pub fn vim_skip_cursor(cx: &mut Context) {
     doc.set_selection(view.id, new_selection);
 }
 
+/// Collapse a multi-cursor selection to the primary cursor's position.
+pub fn vim_collapse_selections(cx: &mut Context) {
+    let (view, doc) = current!(cx.editor);
+    if doc.selection(view.id).len() <= 1 {
+        return;
+    }
+    let text = doc.text().slice(..);
+    let pos = doc.selection(view.id).primary().cursor(text);
+    doc.set_selection(view.id, Selection::point(pos));
+}
+
 /// `<C-c>`: leave visual/multi-cursor mode and collapse to the primary cursor.
 pub fn vim_cancel(cx: &mut Context) {
     cx.editor.autoinfo = None;
+    take_vim_multi_cursor();
     let (view, doc) = current!(cx.editor);
     let text = doc.text().slice(..);
     let pos = doc.selection(view.id).primary().cursor(text);
