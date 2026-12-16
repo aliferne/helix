@@ -42,7 +42,7 @@ pub fn vim_clear_visual_state() {
     VISUAL_STATE.with(|cell| *cell.borrow_mut() = None);
 }
 
-pub fn vim_visual_kind() -> Option<VisualKind> {
+fn vim_visual_kind() -> Option<VisualKind> {
     VISUAL_STATE.with(|cell| cell.borrow().map(|state| state.kind))
 }
 

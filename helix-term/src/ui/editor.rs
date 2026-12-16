@@ -22,6 +22,7 @@ use helix_core::{
     unicode::width::UnicodeWidthStr,
     visual_offset_from_block, Change, Position, Range, Selection, Transaction,
 };
+use helix_stdx::rope::{self, RopeSliceExt};
 use helix_view::{
     annotations::diagnostics::DiagnosticFilter,
     document::{Mode, SCRATCH_BUFFER_NAME},
@@ -153,6 +154,18 @@ impl EditorView {
             }
             if let Some(tabstops) = Self::tabstop_highlights(doc, theme) {
                 overlays.push(tabstops);
+            }
+            if let Some(pattern) = editor.search_highlight.as_deref() {
+                if let Some(overlay) = Self::doc_search_highlights(
+                    pattern,
+                    doc,
+                    inner,
+                    view_offset.anchor,
+                    theme,
+                    config.search.smart_case,
+                ) {
+                    overlays.push(overlay);
+                }
             }
             overlays.push(Self::doc_selection_highlights(
                 editor,
@@ -524,6 +537,56 @@ impl EditorView {
             return None;
         }
 
+        Some(OverlayHighlights::Homogeneous { highlight, ranges })
+    }
+
+    /// Highlight all matches of the current search pattern in the visible
+    /// part of the document (Vim incsearch/hlsearch).
+    pub fn doc_search_highlights(
+        pattern: &str,
+        doc: &Document,
+        inner: Rect,
+        anchor: usize,
+        theme: &Theme,
+        smart_case: bool,
+    ) -> Option<OverlayHighlights> {
+        if pattern.is_empty() {
+            return None;
+        }
+        let text = doc.text().slice(..);
+        let case_insensitive = if smart_case {
+            !pattern.chars().any(char::is_uppercase)
+        } else {
+            false
+        };
+        let is_crlf = doc.line_ending == helix_core::LineEnding::Crlf;
+        let regex = rope::RegexBuilder::new()
+            .syntax(
+                rope::Config::new()
+                    .case_insensitive(case_insensitive)
+                    .multi_line(true)
+                    .crlf(is_crlf),
+            )
+            .build(pattern)
+            .ok()?;
+        let row = text.char_to_line(anchor.min(text.len_chars()));
+        let visible = Self::viewport_byte_range(text, row, inner.height.saturating_add(1));
+        let ranges: Vec<ops::Range<usize>> = regex
+            .find_iter(text.regex_input_at_bytes(visible.start..visible.end))
+            .filter_map(|mat| {
+                let start = text.byte_to_char(mat.start());
+                let end = text.byte_to_char(mat.end());
+                (start < end).then_some(start..end)
+            })
+            .collect();
+        if ranges.is_empty() {
+            return None;
+        }
+        let highlight = theme
+            .find_highlight_exact("ui.search")
+            .or_else(|| theme.find_highlight_exact("ui.highlight"))
+            .or_else(|| theme.find_highlight_exact("ui.selection"))
+            .or_else(|| theme.find_highlight_exact("ui.cursor"))?;
         Some(OverlayHighlights::Homogeneous { highlight, ranges })
     }
 

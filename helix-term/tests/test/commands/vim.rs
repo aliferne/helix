@@ -348,6 +348,9 @@ async fn vim_visual_mode_operations() -> anyhow::Result<()> {
 
     // Vim visual-line toggle (`V` in select mode leaves visual mode).
     assert_text("foo\nbar\n", "V<esc>", "foo\nbar\n").await?;
+
+    // `%` in visual mode selects the enclosing bracket block.
+    assert_text("foo#[(|]#bar) baz\n", "v%d", "foo baz\n").await?;
     Ok(())
 }
 
@@ -480,6 +483,73 @@ async fn vim_runtime_popup_hints() -> anyhow::Result<()> {
                 }),
             ),
             (Some("<esc>"), None),
+        ],
+        false,
+    )
+    .await?;
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn vim_search_case_and_highlight() -> anyhow::Result<()> {
+    // Search is case-sensitive by default (`editor.search.smart-case = false`).
+    test((
+        "#[|]# INSERTN\ninsertn\n",
+        "/insertn<ret>",
+        " INSERTN\n#[insertn|]#\n",
+    ))
+    .await?;
+
+    // The setting still works when explicitly enabled.
+    let mut config = test_config();
+    config.editor.search.smart_case = true;
+    test_with_config(
+        AppBuilder::new().with_config(config),
+        (
+            "#[|]# INSERTN\ninsertn\n",
+            "/insertn<ret>",
+            " #[INSERTN|]#\ninsertn\n",
+        ),
+    )
+    .await?;
+
+    // `/` keeps the accepted pattern for highlighting visible matches and
+    // restores the previous highlight when a new search is cancelled.
+    let mut app = AppBuilder::new()
+        .with_input_text(with_marker("foo bar foo\n"))
+        .build()?;
+    test_key_sequences(
+        &mut app,
+        vec![
+            (
+                Some("/foo<ret>"),
+                Some(&|app| {
+                    assert_eq!(app.editor.search_highlight.as_deref(), Some("foo"));
+                    let (view, doc) = helix_view::current_ref!(app.editor);
+                    let overlay = helix_term::ui::EditorView::doc_search_highlights(
+                        app.editor.search_highlight.as_deref().unwrap(),
+                        doc,
+                        helix_view::graphics::Rect::new(0, 0, 80, 24),
+                        doc.view_offset(view.id).anchor,
+                        &app.editor.theme,
+                        app.editor.config().search.smart_case,
+                    )
+                    .expect("search overlay");
+                    match overlay {
+                        helix_core::syntax::OverlayHighlights::Homogeneous { ranges, .. } => {
+                            assert_eq!(ranges, vec![0..3, 8..11]);
+                        }
+                        _ => panic!("expected homogeneous search overlay"),
+                    }
+                }),
+            ),
+            (
+                Some("/bar<esc>"),
+                Some(&|app| {
+                    assert_eq!(app.editor.search_highlight.as_deref(), Some("foo"));
+                }),
+            ),
         ],
         false,
     )

@@ -88,6 +88,7 @@ pub fn regex_prompt(
         history_register,
         completion_fn,
         move |cx, regex, _, event| fun(cx, regex, event),
+        |_| {},
     );
 }
 pub fn raw_regex_prompt(
@@ -96,6 +97,7 @@ pub fn raw_regex_prompt(
     history_register: Option<char>,
     completion_fn: impl FnMut(&Editor, &str) -> Vec<prompt::Completion> + 'static,
     fun: impl Fn(&mut crate::compositor::Context, rope::Regex, &str, PromptEvent) + 'static,
+    on_abort: impl Fn(&mut crate::compositor::Context) + 'static,
 ) {
     let (view, doc) = current!(cx.editor);
     let doc_id = view.doc;
@@ -112,6 +114,18 @@ pub fn raw_regex_prompt(
         history_register,
         completion_fn,
         move |cx: &mut crate::compositor::Context, input: &str, event: PromptEvent| {
+            if input.is_empty() && !matches!(event, PromptEvent::Abort) {
+                let doc = doc_mut!(cx.editor, &doc_id);
+                let view = view_mut!(cx.editor, view_id);
+                let snapshot = saved_selection.selection(doc);
+                let mut offset_snapshot = saved_offset;
+                offset_snapshot.anchor = offset_snapshot.anchor.min(doc.text().len_chars());
+                doc.set_selection(view.id, snapshot);
+                doc.set_view_offset(view.id, offset_snapshot);
+                on_abort(cx);
+                return;
+            }
+
             let doc = doc!(cx.editor, &doc_id);
             let snapshot = saved_selection.selection(doc);
             let mut offset_snapshot = saved_offset;
@@ -123,13 +137,9 @@ pub fn raw_regex_prompt(
                     let view = view_mut!(cx.editor, view_id);
                     doc.set_selection(view.id, snapshot.clone());
                     doc.set_view_offset(view.id, offset_snapshot);
+                    on_abort(cx);
                 }
                 PromptEvent::Update | PromptEvent::Validate => {
-                    // skip empty input
-                    if input.is_empty() {
-                        return;
-                    }
-
                     let case_insensitive = if config.search.smart_case {
                         !input.chars().any(char::is_uppercase)
                     } else {

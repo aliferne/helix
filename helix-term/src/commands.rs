@@ -2422,8 +2422,9 @@ fn searcher(cx: &mut Context, direction: Direction) {
 
     // TODO: could probably share with select_on_matches?
     let completions = search_completions(cx, Some(reg));
+    let previous_highlight = cx.editor.search_highlight.clone();
 
-    ui::regex_prompt(
+    ui::raw_regex_prompt(
         cx,
         "search:".into(),
         Some(reg),
@@ -2434,11 +2435,16 @@ fn searcher(cx: &mut Context, direction: Direction) {
                 .map(|comp| (0.., comp.clone().into()))
                 .collect()
         },
-        move |cx, regex, event| {
-            if event == PromptEvent::Validate {
-                cx.editor.registers.last_search_register = reg;
-            } else if event != PromptEvent::Update {
-                return;
+        move |cx, regex, input, event| {
+            match event {
+                PromptEvent::Validate => {
+                    cx.editor.registers.last_search_register = reg;
+                    cx.editor.search_highlight = Some(input.to_string());
+                }
+                PromptEvent::Update => {
+                    cx.editor.search_highlight = Some(input.to_string());
+                }
+                PromptEvent::Abort => return,
             }
             search_impl(
                 cx.editor,
@@ -2449,6 +2455,9 @@ fn searcher(cx: &mut Context, direction: Direction) {
                 wrap_around,
                 false,
             );
+        },
+        move |cx| {
+            cx.editor.search_highlight = previous_highlight.clone();
         },
     );
 }
@@ -2478,6 +2487,7 @@ fn search_next_or_prev_impl(cx: &mut Context, movement: Movement, direction: Dir
             )
             .build(&query)
         {
+            cx.editor.search_highlight = Some(query.to_string());
             for _ in 0..count {
                 search_impl(
                     cx.editor,
@@ -2571,9 +2581,10 @@ fn search_selection_impl(cx: &mut Context, detect_word_boundaries: bool) {
         .join("|");
 
     let msg = format!("register '{}' set to '{}'", register, &regex);
-    match cx.editor.registers.push(register, regex) {
+    match cx.editor.registers.push(register, regex.clone()) {
         Ok(_) => {
             cx.editor.registers.last_search_register = register;
+            cx.editor.search_highlight = Some(regex);
             cx.editor.set_status(msg)
         }
         Err(err) => cx.editor.set_error(err.to_string()),
@@ -2611,9 +2622,10 @@ fn make_search_word_bounded(cx: &mut Context) {
     }
 
     let msg = format!("register '{}' set to '{}'", register, &new_regex);
-    match cx.editor.registers.push(register, new_regex) {
+    match cx.editor.registers.push(register, new_regex.clone()) {
         Ok(_) => {
             cx.editor.registers.last_search_register = register;
+            cx.editor.search_highlight = Some(new_regex);
             cx.editor.set_status(msg)
         }
         Err(err) => cx.editor.set_error(err.to_string()),

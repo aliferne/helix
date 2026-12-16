@@ -642,7 +642,7 @@ impl Default for LspConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", default, deny_unknown_fields)]
 pub struct SearchConfig {
-    /// Smart case: Case insensitive searching unless pattern contains upper case characters. Defaults to true.
+    /// Smart case: Case insensitive searching unless pattern contains upper case characters. Defaults to false.
     pub smart_case: bool,
     /// Whether the search should wrap after depleting the matches. Default to true.
     pub wrap_around: bool,
@@ -1224,7 +1224,7 @@ impl Default for SearchConfig {
     fn default() -> Self {
         Self {
             wrap_around: true,
-            smart_case: true,
+            smart_case: false,
         }
     }
 }
@@ -1284,6 +1284,9 @@ pub struct Editor {
     /// restored when the preview is aborted, or added to the jumplist when it is
     /// confirmed.
     pub last_selection: Option<Selection>,
+
+    /// Currently highlighted search pattern (Vim-style incsearch/hlsearch).
+    pub search_highlight: Option<String>,
 
     pub status_msg: Option<(Cow<'static, str>, Severity)>,
     pub autoinfo: Option<Info>,
@@ -1423,6 +1426,7 @@ impl Editor {
             theme_loader,
             last_theme: None,
             last_selection: None,
+            search_highlight: None,
             registers: Registers::new(Box::new(arc_swap::access::Map::new(
                 Arc::clone(&config),
                 |config: &Config| &config.clipboard_provider,

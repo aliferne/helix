@@ -106,10 +106,15 @@ NOTE: Unlike vim, `f`, `F`, `t` and `T` are not confined to the current line.
 
 | Vim / Neovim | Helix in this branch | Notes |
 | --- | --- | --- |
-| `/` `?` `n` `N` | `/` `?` `n` `N` | same |
+| `/` `?` `n` `N` | `/` `?` `n` `N` | same; all visible matches are highlighted (`hlsearch`/`incsearch`) and matching is case-sensitive by default |
 | `*` | `*` | search selection as word |
 | `:%s/foo/bar/g` | `Alt-%` then `Alt-s` `foo<ret>` `cbar<esc>` | `Alt-%` selects whole file, `Alt-s` selects regex matches, `c` changes |
 | `:s/foo/bar/g` on selection | `Alt-s` `foo<ret>` `cbar<esc>,` | selection-first workflow; `s` is Vim substitute |
+
+Search is case-sensitive by default like Vim (`editor.search.smart-case = false`);
+set `smart-case = true` to make lowercase patterns case-insensitive. The active
+search pattern is kept in the `/` register and highlighted in every visible
+view; cancelling the search prompt (`<esc>`) restores the previous highlight.
 
 ### LSP and Neovim built-in plugins
 
