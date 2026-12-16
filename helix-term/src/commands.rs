@@ -4202,7 +4202,6 @@ fn select_mode(cx: &mut Context) {
 fn exit_select_mode(cx: &mut Context) {
     if cx.editor.mode == Mode::Select {
         cx.editor.mode = Mode::Normal;
-        vim_clear_visual_state();
     }
 }
 

@@ -702,6 +702,29 @@ async fn vim_visual_line_and_block() -> anyhow::Result<()> {
 
     // Esc leaves visual mode and places the cursor at the start of the selection.
     test(("foo #[b|]#ar\n", "viw<esc>", "foo #[b|]#ar\n")).await?;
+
+    // Esc cancels blockwise multi-cursor selections and leaves one cursor at
+    // the top-left corner of the block.
+    let mut app = AppBuilder::new()
+        .with_input_text(with_marker("#[a|]#bcd\nefgh\n"))
+        .build()?;
+    test_key_sequence(
+        &mut app,
+        Some("<C-v>jl<esc>"),
+        Some(&|app| {
+            assert_eq!(app.editor.mode(), helix_view::document::Mode::Normal);
+            let (view, doc) = helix_view::current_ref!(app.editor);
+            let selection = doc.selection(view.id);
+            assert_eq!(selection.len(), 1);
+            assert_eq!(selection.primary().from(), 0);
+        }),
+        false,
+    )
+    .await?;
+
+    // Word motions extend blockwise selections forward across words.
+    assert_text("#[f|]#oo bar baz\n", "<C-v>eed", " baz\n").await?;
+    assert_text("#[f|]#oo bar\nbaz qux\n", "<C-v>ejd", " bar\n qux\n").await?;
     Ok(())
 }
 
@@ -752,6 +775,22 @@ async fn vim_multi_cursor() -> anyhow::Result<()> {
     test_key_sequence(
         &mut app,
         Some("<C-n><C-n><C-c>"),
+        Some(&|app| {
+            assert_eq!(app.editor.mode(), helix_view::document::Mode::Normal);
+            let (view, doc) = helix_view::current_ref!(app.editor);
+            assert_eq!(doc.selection(view.id).len(), 1);
+        }),
+        false,
+    )
+    .await?;
+
+    // `<Esc>` also cancels multi-cursor mode down to one cursor.
+    let mut app = AppBuilder::new()
+        .with_input_text(with_marker("#[f|]#oo bar foo\n"))
+        .build()?;
+    test_key_sequence(
+        &mut app,
+        Some("<C-n><C-n><esc>"),
         Some(&|app| {
             assert_eq!(app.editor.mode(), helix_view::document::Mode::Normal);
             let (view, doc) = helix_view::current_ref!(app.editor);

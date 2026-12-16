@@ -84,14 +84,29 @@ pub fn vim_commit_visual_selection(snapshot: Option<(DocumentId, Selection, Opti
 }
 
 /// Collapse the selection when leaving visual mode, like Vim's `<Esc>`.
+/// Multiple cursors (multi-cursor or block selection) are reduced to a single
+/// cursor so `<Esc>` cancels them without needing Helix's `,`.
 pub fn vim_finish_visual_mode(editor: &mut Editor) {
+    let state = vim_visual_state();
     {
         let (view, doc) = current!(editor);
-        let selection = doc
-            .selection(view.id)
-            .clone()
-            .transform(|range| Range::point(range.from()));
-        doc.set_selection(view.id, selection);
+        let text = doc.text().slice(..);
+        let pos = match state {
+            Some(VisualState {
+                kind: VisualKind::Block,
+                anchor_line,
+                anchor_col,
+                head_line,
+                head_col,
+            }) => {
+                let line = anchor_line.min(head_line).min(last_real_line(&text));
+                let line_start = text.line_to_char(line);
+                let content_len = line_end_char_index(&text, line).saturating_sub(line_start);
+                line_start + anchor_col.min(head_col).min(content_len)
+            }
+            _ => doc.selection(view.id).primary().from(),
+        };
+        doc.set_selection(view.id, Selection::point(pos));
     }
     vim_clear_visual_state();
 }
@@ -875,6 +890,7 @@ fn vim_visual_word_impl(
     cx: &mut Context,
     char_cmd: fn(&mut Context),
     move_fn: fn(RopeSlice, Range, usize) -> Range,
+    is_end: bool,
 ) {
     match vim_visual_kind() {
         Some(VisualKind::Line) | Some(VisualKind::Block) => {
@@ -888,10 +904,22 @@ fn vim_visual_word_impl(
                 let line = state.head_line.min(last_real_line(&text));
                 let line_start = text.line_to_char(line);
                 let content_len = line_end_char_index(&text, line).saturating_sub(line_start);
-                let col = state.head_col.min(content_len);
+                let col = state
+                    .head_col
+                    .min(content_len.saturating_sub(1))
+                    .min(content_len);
                 let pos = line_start + col;
                 let range = move_fn(text, Range::point(pos), count);
-                let new_pos = range.from();
+                // Helix word motions return a selection from the old position
+                // to the destination. `head` is the destination for `w`/`b`
+                // style motions, while `e` style motions put the cursor on the
+                // last character of the result selection.
+                let new_pos = if is_end {
+                    range.cursor(text)
+                } else {
+                    range.head
+                }
+                .min(text.len_chars().saturating_sub(1));
                 let new_line = text.char_to_line(new_pos);
                 let new_col = new_pos.saturating_sub(text.line_to_char(new_line));
                 (new_line, new_col)
@@ -911,6 +939,7 @@ pub fn vim_visual_word_next_start(cx: &mut Context) {
         cx,
         super::extend_next_word_start,
         movement::move_next_word_start,
+        false,
     );
 }
 
@@ -919,6 +948,7 @@ pub fn vim_visual_word_prev_start(cx: &mut Context) {
         cx,
         super::extend_prev_word_start,
         movement::move_prev_word_start,
+        false,
     );
 }
 
@@ -927,6 +957,7 @@ pub fn vim_visual_word_next_end(cx: &mut Context) {
         cx,
         super::extend_next_word_end,
         movement::move_next_word_end,
+        true,
     );
 }
 
@@ -935,6 +966,7 @@ pub fn vim_visual_word_next_long_start(cx: &mut Context) {
         cx,
         super::extend_next_long_word_start,
         movement::move_next_long_word_start,
+        false,
     );
 }
 
@@ -943,6 +975,7 @@ pub fn vim_visual_word_prev_long_start(cx: &mut Context) {
         cx,
         super::extend_prev_long_word_start,
         movement::move_prev_long_word_start,
+        false,
     );
 }
 
@@ -951,6 +984,7 @@ pub fn vim_visual_word_next_long_end(cx: &mut Context) {
         cx,
         super::extend_next_long_word_end,
         movement::move_next_long_word_end,
+        true,
     );
 }
 

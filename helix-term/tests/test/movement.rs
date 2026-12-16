@@ -31,7 +31,7 @@ async fn insert_to_normal_mode_cursor_position() -> anyhow::Result<()> {
         "vll<A-'><esc>",
         indoc! {"\
                 #[f|]#oo
-                #(b|)#ar"
+                bar"
         },
     ))
     .await?;
