@@ -1052,15 +1052,40 @@ async fn vim_cmdwin_command_history() -> anyhow::Result<()> {
         .build()?;
     app.editor.registers.push(':', "normal A;".to_string())?;
     let source_doc = helix_view::view!(app.editor).doc;
+    let source_view = helix_view::view!(app.editor).id;
     test_key_sequences(
         &mut app,
         vec![
             (
                 Some("q:"),
                 Some(&|app| {
-                    assert!(app.editor.cmdwin.is_some());
+                    let state = app.editor.cmdwin.expect("cmdwin active");
+                    assert_eq!(app.editor.tree.views().count(), 2);
+                    assert_eq!(app.editor.documents.len(), 2);
+
+                    // Vim-like form: a 7-row (plus statusline) full-width split
+                    // at the bottom, above it the original buffer still visible.
+                    let cmdwin_view = app.editor.tree.get(state.view);
+                    let source_view_state = app.editor.tree.get(source_view);
+                    assert_eq!(cmdwin_view.fixed_height, Some(8));
+                    assert_eq!(cmdwin_view.area.height, 8);
+                    assert_eq!(
+                        source_view_state.area.y + source_view_state.area.height,
+                        cmdwin_view.area.y
+                    );
+                    assert_eq!(cmdwin_view.area.width, source_view_state.area.width);
+                    assert_eq!(cmdwin_view.cmdwin_prefix, Some(':'));
+                    assert_eq!(source_view_state.doc, source_doc);
+                    assert_eq!(
+                        app.editor.documents[&source_doc].text().to_string(),
+                        "foo\n"
+                    );
+
                     let (view, doc) = helix_view::current_ref!(app.editor);
-                    assert_ne!(view.doc, source_doc);
+                    assert_eq!(view.id, state.view);
+                    assert_eq!(doc.id(), state.doc);
+                    assert_ne!(doc.id(), source_doc);
+                    assert_eq!(view.inner_area(doc).height, 7);
                     assert_eq!(doc.text().to_string(), "normal A;\n");
                     assert_eq!(
                         doc.selection(view.id)
@@ -1076,6 +1101,8 @@ async fn vim_cmdwin_command_history() -> anyhow::Result<()> {
                 Some(&|app| {
                     assert!(app.editor.cmdwin.is_none());
                     assert_eq!(app.editor.mode(), helix_view::document::Mode::Normal);
+                    assert_eq!(app.editor.tree.views().count(), 1);
+                    assert_eq!(helix_view::view!(app.editor).id, source_view);
                     assert_eq!(helix_view::doc!(app.editor).text().to_string(), "foo;\n");
                     assert_eq!(
                         app.editor.registers.first(':', &app.editor).as_deref(),
@@ -1119,8 +1146,51 @@ async fn vim_cmdwin_command_history() -> anyhow::Result<()> {
         Some("q::q<ret>"),
         Some(&|app| {
             assert!(app.editor.cmdwin.is_none());
+            assert_eq!(app.editor.documents.len(), 1);
+            assert_eq!(app.editor.tree.views().count(), 1);
             assert_eq!(helix_view::doc!(app.editor).text().to_string(), "foo\n");
         }),
+        false,
+    )
+    .await?;
+
+    // Closing the scratch buffer with `:bc` from inside the window must clear
+    // the command-line window state; reopening `q:` must not claim it is still
+    // open (E1292).
+    let mut app = AppBuilder::new()
+        .with_input_text(with_marker("foo\n"))
+        .build()?;
+    app.editor.registers.push(':', "normal A;".to_string())?;
+    test_key_sequences(
+        &mut app,
+        vec![
+            (
+                Some("q::bc<ret>"),
+                Some(&|app| {
+                    assert!(app.editor.cmdwin.is_none());
+                    assert_eq!(app.editor.documents.len(), 1);
+                    assert_eq!(app.editor.tree.views().count(), 1);
+                    assert_eq!(helix_view::doc!(app.editor).text().to_string(), "foo\n");
+                    assert_status_not_error(&app.editor);
+                }),
+            ),
+            (
+                Some("q:"),
+                Some(&|app| {
+                    assert!(app.editor.cmdwin.is_some());
+                    assert_eq!(app.editor.documents.len(), 2);
+                    assert_eq!(app.editor.tree.views().count(), 2);
+                }),
+            ),
+            (
+                Some("<esc>"),
+                Some(&|app| {
+                    assert!(app.editor.cmdwin.is_none());
+                    assert_eq!(app.editor.documents.len(), 1);
+                    assert_eq!(app.editor.tree.views().count(), 1);
+                }),
+            ),
+        ],
         false,
     )
     .await?;
@@ -1141,6 +1211,8 @@ async fn vim_cmdwin_search_history() -> anyhow::Result<()> {
             (
                 Some("q/"),
                 Some(&|app| {
+                    let state = app.editor.cmdwin.expect("cmdwin active");
+                    assert_eq!(app.editor.tree.get(state.view).cmdwin_prefix, Some('/'));
                     assert!(app.editor.cmdwin.is_some());
                     let (_, doc) = helix_view::current_ref!(app.editor);
                     assert_eq!(doc.text().to_string(), "two\n");
@@ -1175,17 +1247,30 @@ async fn vim_cmdwin_search_history() -> anyhow::Result<()> {
         .with_input_text(with_marker("one\ntwo\n#[o|]#ne\n"))
         .build()?;
     app.editor.registers.push('/', "one".to_string())?;
-    test_key_sequence(
+    test_key_sequences(
         &mut app,
-        Some("q?k<ret>"),
-        Some(&|app| {
-            assert!(app.editor.cmdwin.is_none());
-            let (view, doc) = helix_view::current_ref!(app.editor);
-            let text = doc.text().slice(..);
-            let selection = doc.selection(view.id);
-            assert_eq!(selection.primary().slice(text).to_string(), "one");
-            assert_eq!(text.char_to_line(selection.primary().from()), 0);
-        }),
+        vec![
+            (
+                Some("q?"),
+                Some(&|app| {
+                    let state = app.editor.cmdwin.expect("cmdwin active");
+                    assert_eq!(app.editor.tree.get(state.view).cmdwin_prefix, Some('?'));
+                }),
+            ),
+            (
+                Some("k<ret>"),
+                Some(&|app| {
+                    assert!(app.editor.cmdwin.is_none());
+                    let (view, doc) = helix_view::current_ref!(app.editor);
+                    let text = doc.text().slice(..);
+                    let selection = doc.selection(view.id);
+                    assert_eq!(selection.primary().slice(text).to_string(), "one");
+                    assert_eq!(text.char_to_line(selection.primary().from()), 0);
+                    assert_eq!(app.editor.documents.len(), 1);
+                    assert_eq!(app.editor.tree.views().count(), 1);
+                }),
+            ),
+        ],
         false,
     )
     .await?;

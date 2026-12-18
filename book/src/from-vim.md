@@ -199,19 +199,25 @@ Supported Ex-style range commands include:
 
 `q:` opens the `:` history, `q/` the forward search history and `q?` the
 backward search history (search and backward search share the same history)
-in an ordinary scratch buffer that supports all normal/insert editing. The
-history is shown oldest first with an empty trailing line; the cursor starts
-on that last line. Like Vim:
+in a Vim-style command-line window. Like Vim it is a full-width horizontal
+split at the very bottom of the screen, 7 text rows high (plus Helix's
+statusline), just above the command line, with `:`, `/` or `?` shown in a
+one-column gutter to the left of every line. The original buffer stays visible
+above it with its cursor and scroll position unchanged, while the command-line
+window contains an editable scratch buffer. The history is shown oldest first
+with an empty trailing line; the cursor starts on that last line. Like Vim:
 
-- `<CR>` in normal or insert mode executes the line under the cursor and
-  closes the window. For `q:` the line is executed as an Ex command against
-  the original buffer; for `q/`/`q?` it becomes the search pattern in that
-  direction.
+- `<CR>` in normal or insert mode executes the line under the cursor. For
+  `q:` the line is executed as an Ex command against the original buffer; for
+  `q/`/`q?` it becomes the search pattern in that direction. The window closes
+  and the original buffer gets focus again.
 - Insert mode can edit history lines before executing them. Only the executed
   line survives; other edits are discarded with the scratch buffer.
-- `<Esc>` (normal mode), `<C-c>`, or `:q` typed inside the window close it
-  without executing anything and restore the original buffer. `<Esc>` in
-  insert mode first returns to normal mode.
+- `<Esc>` (normal mode), `<C-c>`, or `:q` typed inside the window close the
+  window without executing anything and return to the original buffer.
+  `<Esc>` in insert mode first returns to normal mode.
+- `<C-w>q` / `:close` closes the command-line window itself; `:bc` on the
+  scratch buffer also clears the window instead of leaving stale state.
 - A command-line window cannot be opened from within another one (no
   nesting).
 

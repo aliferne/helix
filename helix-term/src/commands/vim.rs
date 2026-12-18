@@ -1780,7 +1780,7 @@ pub fn vim_collapse_selections(cx: &mut Context) {
 /// `<C-c>`: leave visual/multi-cursor mode and collapse to the primary cursor.
 pub fn vim_cancel(cx: &mut Context) {
     cx.editor.autoinfo = None;
-    if cx.editor.cmdwin.is_some() {
+    if cmdwin_active(cx.editor).is_some() {
         cmdwin_close(cx.editor);
         return;
     }
@@ -1861,15 +1861,57 @@ pub fn vim_record_macro(cx: &mut Context) {
     });
 }
 
+/// Vim `cmdwinheight` default: number of visible buffer rows.
+const CMDWIN_CONTENT_HEIGHT: u16 = 7;
+
+fn cmdwin_prefix_char(kind: CmdwinKind) -> char {
+    match kind {
+        CmdwinKind::Command => ':',
+        CmdwinKind::SearchForward => '/',
+        CmdwinKind::SearchBackward => '?',
+    }
+}
+
+/// Return the active command-line window state, clearing stale state if its
+/// scratch document or view was closed externally (for example `:bc` or
+/// closing the split).
+pub fn cmdwin_active(editor: &mut Editor) -> Option<CmdwinState> {
+    let state = editor.cmdwin?;
+    let valid = editor.documents.contains_key(&state.doc)
+        && editor
+            .tree
+            .try_get(state.view)
+            .is_some_and(|view| view.doc == state.doc);
+    if valid {
+        return Some(state);
+    }
+
+    editor.cmdwin = None;
+    if editor.documents.contains_key(&state.doc)
+        && !editor.tree.views().any(|(view, _)| view.doc == state.doc)
+    {
+        let _ = editor.close_document(state.doc, true);
+    }
+    if editor.tree.try_get(state.source_view).is_some() {
+        editor.focus(state.source_view);
+    }
+    None
+}
+
 /// Open the Vim command-line window (`q:`, `q/`, `q?`).
+///
+/// Like Vim, this is a small (7-row) horizontal split at the bottom of the
+/// whole window, spanning the full width, showing the history in a scratch
+/// buffer with the command type (`:`, `/`, `?`) in the left gutter. The
+/// original buffer stays visible above and keeps its cursor/scroll position.
 fn vim_open_cmdwin(cx: &mut Context, kind: CmdwinKind) {
-    if cx.editor.cmdwin.is_some() {
+    if cmdwin_active(cx.editor).is_some() {
         cx.editor
             .set_error("E1292: Command-line window is already open");
         return;
     }
 
-    let (view_id, source_doc) = {
+    let (source_view, source_doc) = {
         let view = view!(cx.editor);
         (view.id, view.doc)
     };
@@ -1893,47 +1935,57 @@ fn vim_open_cmdwin(cx: &mut Context, kind: CmdwinKind) {
     let doc_id = cx
         .editor
         .new_scratch_document(Rope::from(history.join("\n")));
+
+    let gutters = cx.editor.config().gutters.clone();
+    let mut view = View::new(doc_id, gutters);
+    view.gutters.layout.clear();
+    view.cmdwin_prefix = Some(cmdwin_prefix_char(kind));
+    // +1 row for Helix's per-view statusline so the text area is 7 rows.
+    view.fixed_height = Some(CMDWIN_CONTENT_HEIGHT + 1);
+    let cmdwin_view = cx.editor.tree.split_bottom(view);
+
     {
         let doc = doc_mut!(cx.editor, &doc_id);
-        doc.ensure_view_init(view_id);
+        doc.ensure_view_init(cmdwin_view);
         let text = doc.text().slice(..);
         let last_line = text.len_lines().saturating_sub(1);
         let pos = text.line_to_char(last_line);
-        doc.set_selection(view_id, Selection::point(pos));
+        doc.set_selection(cmdwin_view, Selection::point(pos));
     }
 
     cx.editor.cmdwin = Some(CmdwinState {
         doc: doc_id,
-        view: view_id,
+        view: cmdwin_view,
         source_doc,
-        source_view: view_id,
+        source_view,
         kind,
     });
-    cx.editor.replace_view_document(view_id, doc_id);
+    cx.editor.focus(cmdwin_view);
     cx.editor.mode = Mode::Normal;
     let scrolloff = cx.editor.config().scrolloff;
     let (view, doc) = current!(cx.editor);
     view.ensure_cursor_in_view(doc, scrolloff);
 }
 
-/// Restore the view/buffer that q:/q/ was opened from and delete the scratch
-/// command-line buffer.
+/// Close the command-line window split and delete its scratch buffer, leaving
+/// the original buffer/view focused.
 fn finish_cmdwin(editor: &mut Editor, state: CmdwinState) {
-    let source_available = editor.documents.contains_key(&state.source_doc)
-        && editor.tree.try_get(state.source_view).is_some();
-    if source_available {
-        editor.replace_view_document(state.source_view, state.source_doc);
-        editor.focus(state.source_view);
+    if editor.tree.try_get(state.view).is_some() {
+        editor.close(state.view);
     }
     if editor.documents.contains_key(&state.doc) {
         let _ = editor.close_document(state.doc, true);
+    }
+    if editor.tree.try_get(state.source_view).is_some() {
+        editor.focus(state.source_view);
     }
     editor.mode = Mode::Normal;
 }
 
 /// Close the command-line window without executing anything.
 pub fn cmdwin_close(editor: &mut Editor) {
-    if let Some(state) = editor.cmdwin.take() {
+    if let Some(state) = cmdwin_active(editor) {
+        editor.cmdwin = None;
         finish_cmdwin(editor, state);
     }
 }
@@ -1945,11 +1997,10 @@ pub fn vim_cmdwin_cancel(cx: &mut Context) {
     vim_clear_visual_state();
 }
 
-fn cmdwin_current_line(editor: &Editor) -> Option<(String, CmdwinKind)> {
-    let state = editor.cmdwin?;
-    let (view, doc) = current_ref!(editor);
+fn cmdwin_current_line(editor: &Editor, state: CmdwinState) -> Option<(String, CmdwinKind)> {
+    let doc = editor.documents.get(&state.doc)?;
     let text = doc.text().slice(..);
-    let pos = doc.selection(view.id).primary().cursor(text);
+    let pos = doc.selection(state.view).primary().cursor(text);
     let line = text.line(text.char_to_line(pos));
     let line = line
         .chars()
@@ -1961,10 +2012,10 @@ fn cmdwin_current_line(editor: &Editor) -> Option<(String, CmdwinKind)> {
 
 /// Execute the line under the cursor in `q:`/`q/`/`q?`.
 pub fn vim_cmdwin_execute(cx: &mut Context) {
-    let Some(state) = cx.editor.cmdwin else {
+    let Some(state) = cmdwin_active(cx.editor) else {
         return;
     };
-    let Some((line, kind)) = cmdwin_current_line(cx.editor) else {
+    let Some((line, kind)) = cmdwin_current_line(cx.editor, state) else {
         return;
     };
 
@@ -2043,7 +2094,7 @@ pub fn vim_cmdwin_execute(cx: &mut Context) {
 /// Insert-mode `<Enter>`: accept the command-line window line, otherwise
 /// behave like a normal newline.
 pub fn vim_insert_enter(cx: &mut Context) {
-    if cx.editor.cmdwin.is_some() {
+    if cmdwin_active(cx.editor).is_some() {
         vim_cmdwin_execute(cx);
     } else {
         super::insert::insert_newline(cx);

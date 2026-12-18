@@ -214,6 +214,47 @@ impl Tree {
         node
     }
 
+    /// Insert a view as a full-width row at the bottom of the whole tree.
+    ///
+    /// The existing layout is preserved inside a wrapper container so the new
+    /// view behaves like Vim's command-line window (spanning the full width at
+    /// the bottom, shrinking all existing windows above it).
+    pub fn split_bottom(&mut self, view: View) -> ViewId {
+        let root = self.root;
+        let node = Node::view(view);
+        let new_view = self.nodes.insert(node);
+        self.get_mut(new_view).id = new_view;
+        self.nodes[new_view].parent = root;
+
+        let (old_layout, old_children) = match &self.nodes[root].content {
+            Content::Container(container) => (container.layout, container.children.clone()),
+            _ => unreachable!(),
+        };
+
+        if old_children.is_empty() {
+            if let Content::Container(container) = &mut self.nodes[root].content {
+                container.layout = Layout::Horizontal;
+                container.children.push(new_view);
+            }
+        } else {
+            let wrapper = self.nodes.insert(Node::container(old_layout));
+            self.nodes[wrapper].parent = root;
+            if let Content::Container(container) = &mut self.nodes[wrapper].content {
+                container.children = old_children.clone();
+            }
+            for &child in &old_children {
+                self.nodes[child].parent = wrapper;
+            }
+            if let Content::Container(container) = &mut self.nodes[root].content {
+                container.layout = Layout::Horizontal;
+                container.children = vec![wrapper, new_view];
+            }
+        }
+
+        self.recalculate();
+        new_view
+    }
+
     /// Get a mutable reference to a [Container] by index.
     /// # Panics
     /// Panics if `index` is not in self.nodes, or if the node's content is not a [Content::Container].
@@ -264,6 +305,41 @@ impl Tree {
             // are equally spaced.
             let sibling = parent_container.children.pop().unwrap();
             self.remove_or_replace(parent, Some(sibling));
+        }
+
+        if parent_is_root {
+            // Undo the wrapper created by `split_bottom` when its view is closed.
+            let should_collapse = match &self.nodes[self.root].content {
+                Content::Container(container) => {
+                    container.layout == Layout::Horizontal
+                        && container.children.len() == 1
+                        && matches!(
+                            self.nodes
+                                .get(container.children[0])
+                                .map(|node| &node.content),
+                            Some(Content::Container(_))
+                        )
+                }
+                _ => false,
+            };
+            if should_collapse {
+                let wrapper = match &self.nodes[self.root].content {
+                    Content::Container(container) => container.children[0],
+                    _ => unreachable!(),
+                };
+                let (layout, children) = match &self.nodes[wrapper].content {
+                    Content::Container(container) => (container.layout, container.children.clone()),
+                    _ => unreachable!(),
+                };
+                for &child in &children {
+                    self.nodes[child].parent = self.root;
+                }
+                if let Content::Container(container) = &mut self.nodes[self.root].content {
+                    container.layout = layout;
+                    container.children = children;
+                }
+                self.nodes.remove(wrapper);
+            }
         }
 
         self.recalculate()
@@ -368,73 +444,118 @@ impl Tree {
         // b) node is container, calculate areas for each child and push them on the stack
 
         while let Some((key, area)) = self.stack.pop() {
-            let node = &mut self.nodes[key];
+            if let Some(Node {
+                content: Content::View(view),
+                ..
+            }) = self.nodes.get_mut(key)
+            {
+                view.area = area;
+                continue;
+            }
 
-            match &mut node.content {
-                Content::View(view) => {
-                    // debug!!("setting view area {:?}", area);
-                    view.area = area;
-                } // TODO: call f()
-                Content::Container(container) => {
-                    // debug!!("setting container area {:?}", area);
-                    container.area = area;
+            let (layout, children) = match self.nodes.get(key).map(|node| &node.content) {
+                Some(Content::Container(container)) => {
+                    (container.layout, container.children.clone())
+                }
+                _ => continue,
+            };
+            if let Some(Node {
+                content: Content::Container(container),
+                ..
+            }) = self.nodes.get_mut(key)
+            {
+                container.area = area;
+            }
 
-                    match container.layout {
-                        Layout::Horizontal => {
-                            let len = container.children.len();
+            match layout {
+                Layout::Horizontal => {
+                    let len = children.len();
+                    if len == 0 {
+                        continue;
+                    }
 
-                            let height = area.height / len as u16;
+                    let total = area.height as u32;
+                    let fixed: Vec<Option<u32>> = children
+                        .iter()
+                        .map(
+                            |child| match self.nodes.get(*child).map(|node| &node.content) {
+                                Some(Content::View(view)) => view.fixed_height.map(u32::from),
+                                _ => None,
+                            },
+                        )
+                        .collect();
+                    let fixed_sum: u32 = fixed.iter().flatten().copied().sum();
+                    let flexible_count =
+                        fixed.iter().filter(|height| height.is_none()).count() as u32;
 
-                            let mut child_y = area.y;
-
-                            for (i, child) in container.children.iter().enumerate() {
-                                let mut area = Rect::new(
-                                    container.area.x,
-                                    child_y,
-                                    container.area.width,
-                                    height,
-                                );
-                                child_y += height;
-
-                                // last child takes the remaining width because we can get uneven
-                                // space from rounding
-                                if i == len - 1 {
-                                    area.height = container.area.y + container.area.height - area.y;
-                                }
-
-                                self.stack.push((*child, area));
+                    let mut heights = vec![0u32; len];
+                    if flexible_count == 0 {
+                        let sum = fixed_sum.max(1);
+                        for (i, height) in fixed.iter().enumerate() {
+                            heights[i] = (height.unwrap_or(0) * total / sum).max(1);
+                        }
+                    } else {
+                        let fixed_budget = total.saturating_sub(flexible_count);
+                        let (fixed_used, scale) = if fixed_sum <= fixed_budget {
+                            (fixed_sum, None)
+                        } else {
+                            (fixed_budget, Some(fixed_budget as f64 / fixed_sum as f64))
+                        };
+                        let flex_budget = total.saturating_sub(fixed_used);
+                        let share = flex_budget / flexible_count;
+                        let remainder = flex_budget % flexible_count;
+                        let mut flex_index = 0u32;
+                        for (i, height) in fixed.iter().enumerate() {
+                            if let Some(height) = height {
+                                heights[i] = match scale {
+                                    Some(scale) => ((*height as f64 * scale).floor() as u32).max(1),
+                                    None => *height,
+                                };
+                            } else {
+                                let extra = if flex_index + 1 == flexible_count {
+                                    remainder
+                                } else {
+                                    0
+                                };
+                                heights[i] = share + extra;
+                                flex_index += 1;
                             }
                         }
-                        Layout::Vertical => {
-                            let len = container.children.len();
-                            let len_u16 = len as u16;
+                    }
 
-                            let inner_gap = 1u16;
-                            let total_gap = inner_gap * len_u16.saturating_sub(2);
+                    let mut child_y = area.y;
+                    let end_y = area.y + area.height;
+                    for (i, child) in children.iter().enumerate() {
+                        let remaining = end_y.saturating_sub(child_y);
+                        let height = (heights[i] as u16).min(remaining);
+                        let child_area = Rect::new(area.x, child_y, area.width, height);
+                        child_y = child_y.saturating_add(height);
+                        self.stack.push((*child, child_area));
+                    }
+                }
+                Layout::Vertical => {
+                    let len = children.len();
+                    let len_u16 = len as u16;
 
-                            let used_area = area.width.saturating_sub(total_gap);
-                            let width = used_area / len_u16;
+                    let inner_gap = 1u16;
+                    let total_gap = inner_gap * len_u16.saturating_sub(2);
 
-                            let mut child_x = area.x;
+                    let used_area = area.width.saturating_sub(total_gap);
+                    let width = used_area / len_u16;
 
-                            for (i, child) in container.children.iter().enumerate() {
-                                let mut area = Rect::new(
-                                    child_x,
-                                    container.area.y,
-                                    width,
-                                    container.area.height,
-                                );
-                                child_x += width + inner_gap;
+                    let mut child_x = area.x;
 
-                                // last child takes the remaining width because we can get uneven
-                                // space from rounding
-                                if i == len - 1 {
-                                    area.width = container.area.x + container.area.width - area.x;
-                                }
+                    for (i, child) in children.iter().enumerate() {
+                        let mut child_area = Rect::new(child_x, area.y, width, area.height);
+                        child_x += width + inner_gap;
 
-                                self.stack.push((*child, area));
-                            }
+                        // last child takes the remaining width because we can get uneven
+                        // space from rounding
+                        if i == len - 1 {
+                            child_area.width = area.x + area.width - child_area.x;
                         }
+
+                        self.stack.push((*child, child_area));
                     }
                 }
             }

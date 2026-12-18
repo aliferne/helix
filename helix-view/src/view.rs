@@ -156,6 +156,12 @@ pub struct View {
     pub object_selections: Vec<((DocumentId, i32), Selection)>,
     /// all gutter-related configuration settings, used primarily for gutter rendering
     pub gutters: GutterConfig,
+    /// Prefix character rendered in a one-column gutter (Vim's command-line
+    /// window shows `:`, `/` or `?` in its left column).
+    pub cmdwin_prefix: Option<char>,
+    /// Fixed height constraint (in rows, including the statusline) used by
+    /// horizontal layouts, e.g. the Vim-style command-line window.
+    pub fixed_height: Option<u16>,
     // HACKS: there should really only be a global diagnostics handler (the
     // non-focused views should just not have different handling for the cursor
     // line). For that we would need accces to editor everywhere (we want to use
@@ -191,6 +197,8 @@ impl View {
             last_modified_docs: [None, None],
             object_selections: Vec::new(),
             gutters,
+            cmdwin_prefix: None,
+            fixed_height: None,
             diagnostics_handler: DiagnosticsHandler::new(),
         }
     }
@@ -223,10 +231,11 @@ impl View {
             .gutters
             .layout
             .iter()
-            .map(|gutter| gutter.width(self, doc) as u16)
-            .sum();
-        if total_width < self.area.width {
-            total_width
+            .map(|gutter| gutter.width(self, doc))
+            .sum::<usize>()
+            + usize::from(self.cmdwin_prefix.is_some());
+        if total_width < self.area.width as usize {
+            total_width as u16
         } else {
             0
         }

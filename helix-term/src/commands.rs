@@ -4092,7 +4092,7 @@ fn open_above(cx: &mut Context) {
 
 fn normal_mode(cx: &mut Context) {
     let was_normal = cx.editor.mode == Mode::Normal;
-    if cx.editor.cmdwin.is_some() {
+    if vim::cmdwin_active(cx.editor).is_some() {
         match cx.editor.mode {
             // Vim: <Esc> in Insert mode leaves Insert first.
             Mode::Insert => {
@@ -6164,6 +6164,14 @@ fn vsplit_new(cx: &mut Context) {
 }
 
 fn wclose(cx: &mut Context) {
+    // Vim's command-line window closes as a window; C-w q / :close closes it
+    // without quitting the editor or leaving stale cmdwin state.
+    if let Some(state) = vim::cmdwin_active(cx.editor) {
+        if state.view == view!(cx.editor).id {
+            vim::cmdwin_close(cx.editor);
+            return;
+        }
+    }
     if cx.editor.tree.views().count() == 1 {
         if let Err(err) = typed::buffers_remaining_impl(cx.editor) {
             cx.editor.set_error(err.to_string());

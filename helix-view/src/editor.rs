@@ -2092,13 +2092,6 @@ impl Editor {
         self.new_document(doc)
     }
 
-    /// Replace the document displayed by `view_id` without recording document
-    /// history or auto-removing the previously shown empty scratch buffer.
-    pub fn replace_view_document(&mut self, view_id: ViewId, doc_id: DocumentId) {
-        self.replace_document_in_view(view_id, doc_id);
-        self._refresh();
-    }
-
     pub fn new_file_from_stdin(&mut self, action: Action) -> Result<DocumentId, Error> {
         let (stdin, encoding, has_bom) = crate::document::read_to_string(&mut stdin(), None)?;
         let doc = Document::from(
@@ -2171,12 +2164,29 @@ impl Editor {
     }
 
     pub fn close(&mut self, id: ViewId) {
+        // Closing the command-line window split directly must clear its state
+        // and remove the temporary scratch buffer too.
+        let closed_cmdwin = match self.cmdwin {
+            Some(state) if state.view == id => self.cmdwin.take(),
+            _ => None,
+        };
         // Remove selections for the closed view on all documents.
         for doc in self.documents_mut() {
             doc.remove_view(id);
         }
         self.tree.remove(id);
         self._refresh();
+        if let Some(state) = closed_cmdwin {
+            if self.documents.contains_key(&state.doc)
+                && !self.tree.views().any(|(view, _)| view.doc == state.doc)
+            {
+                let _ = self.close_document(state.doc, true);
+            }
+            if self.tree.try_get(state.source_view).is_some() {
+                self.focus(state.source_view);
+            }
+            self.mode = Mode::Normal;
+        }
     }
 
     pub fn close_document(&mut self, doc_id: DocumentId, force: bool) -> Result<(), CloseError> {
@@ -2187,6 +2197,13 @@ impl Editor {
         if !force && doc.is_modified() {
             return Err(CloseError::BufferModified(doc.display_name().into_owned()));
         }
+
+        // Closing the command-line window's scratch buffer (e.g. `:bc` from
+        // inside the window) must also clear the cmdwin state.
+        let closed_cmdwin = match self.cmdwin {
+            Some(state) if state.doc == doc_id => self.cmdwin.take(),
+            _ => None,
+        };
 
         // This will also disallow any follow-up writes
         self.saves.remove(&doc_id);
@@ -2252,6 +2269,13 @@ impl Editor {
         }
 
         self._refresh();
+
+        if let Some(state) = closed_cmdwin {
+            if self.tree.try_get(state.source_view).is_some() {
+                self.focus(state.source_view);
+            }
+            self.mode = Mode::Normal;
+        }
 
         helix_event::dispatch(DocumentDidClose { editor: self, doc });
 

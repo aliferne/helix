@@ -821,6 +821,31 @@ impl EditorView {
         let gutter_style_virtual = theme.get("ui.gutter.virtual");
         let gutter_selected_style_virtual = theme.get("ui.gutter.selected.virtual");
 
+        // Vim's command-line window shows the command type (`:`, `/`, `?`) in
+        // a one-column gutter to the left of every line.
+        if let Some(prefix) = view.cmdwin_prefix {
+            let prefix_style = theme.get("ui.linenr");
+            let prefix = prefix.to_string();
+            let x = viewport.x;
+            let gutter_decoration = move |renderer: &mut TextRenderer, pos: LinePos| {
+                if pos.first_visual_line {
+                    renderer.set_stringn(x, pos.visual_line, &prefix, 1, prefix_style);
+                } else {
+                    renderer.set_style(
+                        Rect {
+                            x,
+                            y: pos.visual_line,
+                            width: 1,
+                            height: 1,
+                        },
+                        prefix_style,
+                    );
+                }
+            };
+            decoration_manager.add_decoration(gutter_decoration);
+            offset += 1;
+        }
+
         for gutter_type in view.gutters() {
             let mut gutter = gutter_type.style(editor, doc, view, theme, is_focused);
             let width = gutter_type.width(view, doc);

@@ -36,7 +36,8 @@ cargo test --offline -p helix-term --features integration --test integration \
 - 当前 `test::commands::vim` 共 **24** 个集成测试，最近一次全部通过（新增 `vim_cmdwin_command_history`、`vim_cmdwin_search_history`、`vim_cmdwin_bindings`）；最新完整 208 项套件在早先提交 `9e7c2771` 曾 208/208 通过，之后本机用户线程数接近 `ulimit -u 4096` 时完整套件可能因 `tokio`/`nucleo`/`fork` 失败被环境污染（非断言失败），重跑前先确认线程余量。
 
 ## 当前功能速览
-- `helix-term/src/commands/vim.rs`：Vim operator-pending（`d/c/y/>/</gu/gU/g~/=` 等 + counts + text objects + `.` repeat）、`v/V/C-v` 可视模式（含块选 `I/A`、块选 `$` ragged-right）、`<C-n>/<C-p>/<C-x>/<C-c>` 多光标、`q{reg}`/`qA`/`@{reg}`/`@@` 宏、Vim `*/#` 词搜索及 `n/N`、单词/查找类普通模式移动（单光标语义）、**`q:`/`q/`/`q?` 命令/搜索历史窗口**（普通 scratch buffer，完整 Vim 编辑，`<CR>` 执行/搜索，`<Esc>`/`<C-c>`/`:q` 关闭恢复来源 buffer）。
+- `helix-term/src/commands/vim.rs`：Vim operator-pending（`d/c/y/>/</gu/gU/g~/=` 等 + counts + text objects + `.` repeat）、`v/V/C-v` 可视模式（含块选 `I/A`、块选 `$` ragged-right）、`<C-n>/<C-p>/<C-x>/<C-c>` 多光标、`q{reg}`/`qA`/`@{reg}`/`@@` 宏、Vim `*/#` 词搜索及 `n/N`、单词/查找类普通模式移动（单光标语义）、**`q:`/`q/`/`q?` 命令/搜索历史窗口**（Vim 风格：底部全宽 7 行文本 + 状态栏的分屏，左列显示 `:`/`/`/`?` 前缀，原 buffer 保留在上方；`<CR>` 执行/搜索，`<Esc>`/`<C-c>`/`:q` 关闭，`:bc` 等关闭 scratch 时自动清理状态）。
+- `helix-view` 视图/布局扩展：`View::cmdwin_prefix`、`View::fixed_height`；`Tree::split_bottom` 在根布局底部插入全宽行，`Tree::recalculate` 的 Horizontal 布局支持固定高度，移除该视图时还原原根布局。
 - `helix-term/src/commands/typed.rs`：自定义 Ex 行范围解析、`:normal`（子集）、可视范围 Ex 命令、`:range!cmd` 过滤、`:!cmd`/`:sh`/`:w !cmd` 走真实终端交接。
 - `helix-term/src/terminal.rs` + `application.rs`：shell 命令终端交接请求队列；真实 tty 时 `restore_term` → 子进程 `inherit` stdio + 独立前台进程组 → 等待/按 Enter → `claim` 重绘；非 tty（integration/管道/Windows）回退 pipe 捕获并写入状态栏，不再用 popup 展示 shell 输出。
 - `helix-term/src/commands.rs` / `keymap/default.rs` / `ui/editor.rs` / `ui/mod.rs` / `helix-view/src/editor.rs`：键位映射、搜索高亮、普通模式只显示光标、`SearchConfig.smart_case` 默认 `false`、`search_highlight` 与独立 `vim_search_pattern`。

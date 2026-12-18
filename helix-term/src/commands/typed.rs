@@ -4492,7 +4492,7 @@ pub(super) fn execute_command_line(
 
     // Vim command-line window: `:q` (and friends) closes the window instead of
     // quitting the editor.
-    if cx.editor.cmdwin.is_some() && event == PromptEvent::Validate {
+    if event == PromptEvent::Validate && crate::commands::vim::cmdwin_active(cx.editor).is_some() {
         let trimmed = input.trim_end();
         let base = trimmed.strip_suffix('!').unwrap_or(trimmed).trim_end();
         if matches!(base, "q" | "quit" | "close" | "exit" | "xit") {
