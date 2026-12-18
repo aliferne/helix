@@ -365,6 +365,13 @@ impl Application {
                 }
             }
 
+            // Run shell commands that asked for the real terminal (Vim-style
+            // `:!`, `:sh`, `:w !cmd`) after the event that requested them.
+            if crate::terminal::has_pending() {
+                self.handle_terminal_requests().await;
+                self.render().await;
+            }
+
             // for integration tests only, reset the idle timer after every
             // event to signal when test events are done processing
             #[cfg(feature = "integration")]
@@ -372,6 +379,135 @@ impl Application {
                 self.editor.reset_idle_timer();
             }
         }
+    }
+
+    pub async fn handle_terminal_requests(&mut self) {
+        while let Some(request) = crate::terminal::take() {
+            #[cfg(all(not(windows), not(feature = "integration")))]
+            {
+                if let Err(err) = self.run_terminal_request(&request) {
+                    log::error!("Shell command failed: {err}");
+                    self.editor.set_error(err.to_string());
+                }
+            }
+            #[cfg(any(windows, feature = "integration"))]
+            {
+                let _ = request;
+            }
+        }
+    }
+
+    /// Hand the controlling terminal to a child shell, wait for it to finish,
+    /// then reclaim the terminal. This mirrors Vim's `:!` experience without
+    /// suspending Helix or showing output in a popup.
+    #[cfg(all(not(windows), not(feature = "integration")))]
+    fn run_terminal_request(
+        &mut self,
+        request: &crate::terminal::TerminalRequest,
+    ) -> anyhow::Result<()> {
+        use std::io::Write;
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+
+        // The child becomes the foreground process group, so Helix runs in
+        // the background while it is alive. Ignore job-control signals while
+        // handing the terminal back and forth.
+        self.restore_term()?;
+        let previous_tstp = unsafe { libc::signal(libc::SIGTTOU, libc::SIG_IGN) };
+        let previous_ttin = unsafe { libc::signal(libc::SIGTTIN, libc::SIG_IGN) };
+
+        let mut stdout = std::io::stdout();
+        if !request.display.is_empty() {
+            let _ = write!(stdout, "\r\n{}\r\n", request.display);
+            let _ = stdout.flush();
+        }
+
+        let spawn_result = (|| -> anyhow::Result<std::process::Child> {
+            anyhow::ensure!(!request.shell.is_empty(), "No shell set");
+            let mut command = Command::new(&request.shell[0]);
+            if let Some(shell_command) = &request.command {
+                command.args(&request.shell[1..]);
+                command.arg(shell_command);
+            }
+            command
+                .stdin(if request.stdin.is_some() {
+                    Stdio::piped()
+                } else {
+                    Stdio::inherit()
+                })
+                .stdout(Stdio::inherit())
+                .stderr(Stdio::inherit());
+            // SAFETY: setpgid is async-signal-safe and only touches the child.
+            unsafe {
+                command.pre_exec(|| {
+                    libc::setpgid(0, 0);
+                    Ok(())
+                });
+            }
+            let child = command.spawn()?;
+            let pid = child.id() as libc::pid_t;
+            // SAFETY: we own the child and the terminal is a tty (checked in
+            // `can_handoff`). Both parent and child call setpgid to avoid the
+            // race before exec.
+            unsafe {
+                libc::setpgid(pid, pid);
+                if libc::tcsetpgrp(libc::STDIN_FILENO, pid) != 0 {
+                    log::warn!("tcsetpgrp failed: {}", std::io::Error::last_os_error());
+                }
+            }
+            Ok(child)
+        })();
+
+        let result = match spawn_result {
+            Ok(mut child) => {
+                let stdin_writer = child.stdin.take().and_then(|mut stdin| {
+                    request.stdin.clone().map(|input| {
+                        std::thread::spawn(move || {
+                            use std::io::Write as _;
+                            let _ = stdin.write_all(input.as_bytes());
+                        })
+                    })
+                });
+                let status = child.wait();
+                if let Some(writer) = stdin_writer {
+                    let _ = writer.join();
+                }
+                status.map(|_| ()).map_err(anyhow::Error::from)
+            }
+            Err(err) => Err(err),
+        };
+
+        // SAFETY: reclaim the foreground process group for Helix.
+        unsafe {
+            libc::tcsetpgrp(libc::STDIN_FILENO, libc::getpgrp());
+            libc::signal(libc::SIGTTOU, previous_tstp);
+            libc::signal(libc::SIGTTIN, previous_ttin);
+        }
+
+        if request.wait_after_exit && result.is_ok() {
+            let _ = write!(stdout, "\r\nPress ENTER or type command to continue");
+            let _ = stdout.flush();
+            let mut line = String::new();
+            let _ = std::io::stdin().read_line(&mut line);
+            let _ = write!(stdout, "\r\n");
+            let _ = stdout.flush();
+        }
+
+        for retries in 1..=10 {
+            match self.terminal.claim() {
+                Ok(()) => break,
+                Err(err) if retries == 10 => {
+                    log::error!("Failed to claim terminal after shell command: {err}");
+                }
+                Err(_) => continue,
+            }
+        }
+        let area = self.terminal.size();
+        self.compositor.resize(area);
+        let _ = self.terminal.clear();
+        self.editor.needs_redraw = true;
+
+        result
     }
 
     pub fn handle_config_events(&mut self, config_event: ConfigEvent) {

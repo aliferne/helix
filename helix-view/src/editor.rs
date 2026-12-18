@@ -1246,6 +1246,30 @@ use futures_util::stream::{Flatten, Once};
 
 type Diagnostics = BTreeMap<Uri, Vec<(lsp::Diagnostic, DiagnosticProvider)>>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CmdwinKind {
+    /// `q:` — Ex command-line history.
+    Command,
+    /// `q/` — forward search history.
+    SearchForward,
+    /// `q?` — backward search history.
+    SearchBackward,
+}
+
+/// State for the Vim-style command-line window (`q:`, `q/`, `q?`).
+///
+/// The window itself is an ordinary scratch [`Document`]; this tracks the
+/// document and the view/buffer it was opened from so we can restore the
+/// original context when the window is closed or a line is executed.
+#[derive(Debug, Clone, Copy)]
+pub struct CmdwinState {
+    pub doc: DocumentId,
+    pub view: ViewId,
+    pub source_doc: DocumentId,
+    pub source_view: ViewId,
+    pub kind: CmdwinKind,
+}
+
 pub struct Editor {
     /// Current editing mode.
     pub mode: Mode,
@@ -1291,6 +1315,9 @@ pub struct Editor {
     /// Last search pattern for Vim `n`/`N`. Kept separately from the `/`
     /// register so `*`/`#` do not overwrite the user's search register.
     pub vim_search_pattern: Option<String>,
+
+    /// Active Vim command-line window (`q:`, `q/`, `q?`), if any.
+    pub cmdwin: Option<CmdwinState>,
 
     pub status_msg: Option<(Cow<'static, str>, Severity)>,
     pub autoinfo: Option<Info>,
@@ -1432,6 +1459,7 @@ impl Editor {
             last_selection: None,
             search_highlight: None,
             vim_search_pattern: None,
+            cmdwin: None,
             registers: Registers::new(Box::new(arc_swap::access::Map::new(
                 Arc::clone(&config),
                 |config: &Config| &config.clipboard_provider,
@@ -2056,6 +2084,19 @@ impl Editor {
             action,
             Document::default(self.config.clone(), self.syn_loader.clone()),
         )
+    }
+
+    /// Create an in-memory scratch document without switching any view to it.
+    pub fn new_scratch_document(&mut self, text: helix_core::Rope) -> DocumentId {
+        let doc = Document::from(text, None, self.config.clone(), self.syn_loader.clone());
+        self.new_document(doc)
+    }
+
+    /// Replace the document displayed by `view_id` without recording document
+    /// history or auto-removing the previously shown empty scratch buffer.
+    pub fn replace_view_document(&mut self, view_id: ViewId, doc_id: DocumentId) {
+        self.replace_document_in_view(view_id, doc_id);
+        self._refresh();
     }
 
     pub fn new_file_from_stdin(&mut self, action: Action) -> Result<DocumentId, Error> {

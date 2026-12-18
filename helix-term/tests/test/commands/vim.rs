@@ -702,8 +702,8 @@ async fn ex_visual_range_prefill_and_filter() -> anyhow::Result<()> {
     )
     .await?;
 
-    // Shell write from a visual range. The output is shown in a popup and the buffer
-    // must stay untouched.
+    // Shell write from a visual range: output is captured (no popup in the
+    // current buffer) and the buffer must stay untouched.
     let mut app = AppBuilder::new()
         .with_input_text(with_marker("one\ntwo\nthree\n"))
         .build()?;
@@ -716,7 +716,47 @@ async fn ex_visual_range_prefill_and_filter() -> anyhow::Result<()> {
                 "one\ntwo\nthree\n"
             );
             assert_status_not_error(&app.editor);
+            assert_eq!(
+                app.editor.status_msg.as_ref().map(|(msg, _)| msg.as_ref()),
+                Some("ONE TWO")
+            );
         }),
+        false,
+    )
+    .await?;
+
+    // Bare `:!cmd` and `:sh cmd` run without touching the buffer. In the
+    // integration test environment there is no tty, so output is captured into
+    // the status line instead of being shown in a popup.
+    let mut app = AppBuilder::new()
+        .with_input_text(with_marker("keep\n"))
+        .build()?;
+    test_key_sequences(
+        &mut app,
+        vec![
+            (
+                Some(":!echo shelltest<ret>"),
+                Some(&|app| {
+                    assert_eq!(helix_view::doc!(app.editor).text().to_string(), "keep\n");
+                    assert_status_not_error(&app.editor);
+                    assert_eq!(
+                        app.editor.status_msg.as_ref().map(|(msg, _)| msg.as_ref()),
+                        Some("shelltest")
+                    );
+                }),
+            ),
+            (
+                Some(":sh echo shelltest2<ret>"),
+                Some(&|app| {
+                    assert_eq!(helix_view::doc!(app.editor).text().to_string(), "keep\n");
+                    assert_status_not_error(&app.editor);
+                    assert_eq!(
+                        app.editor.status_msg.as_ref().map(|(msg, _)| msg.as_ref()),
+                        Some("shelltest2")
+                    );
+                }),
+            ),
+        ],
         false,
     )
     .await?;
@@ -999,5 +1039,167 @@ async fn vim_macros() -> anyhow::Result<()> {
     // `qa ... q` records, `@a` replays, and `@@` repeats the last macro.
     assert_text("#[|]#abc\n", "qaihello<esc>q@a", "hellohelloabc\n").await?;
     assert_text("#[|]#abc\n", "qaihi<esc>q@a@@", "hihihiabc\n").await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn vim_cmdwin_command_history() -> anyhow::Result<()> {
+    // `q:` opens a scratch buffer containing `:` history (oldest first) plus
+    // an empty trailing line with the cursor on it. `<CR>` executes the line
+    // under the cursor against the original buffer and closes the window.
+    let mut app = AppBuilder::new()
+        .with_input_text(with_marker("foo\n"))
+        .build()?;
+    app.editor.registers.push(':', "normal A;".to_string())?;
+    let source_doc = helix_view::view!(app.editor).doc;
+    test_key_sequences(
+        &mut app,
+        vec![
+            (
+                Some("q:"),
+                Some(&|app| {
+                    assert!(app.editor.cmdwin.is_some());
+                    let (view, doc) = helix_view::current_ref!(app.editor);
+                    assert_ne!(view.doc, source_doc);
+                    assert_eq!(doc.text().to_string(), "normal A;\n");
+                    assert_eq!(
+                        doc.selection(view.id)
+                            .primary()
+                            .cursor(doc.text().slice(..)),
+                        doc.text().len_chars()
+                    );
+                    assert_eq!(app.editor.mode(), helix_view::document::Mode::Normal);
+                }),
+            ),
+            (
+                Some("k<ret>"),
+                Some(&|app| {
+                    assert!(app.editor.cmdwin.is_none());
+                    assert_eq!(app.editor.mode(), helix_view::document::Mode::Normal);
+                    assert_eq!(helix_view::doc!(app.editor).text().to_string(), "foo;\n");
+                    assert_eq!(
+                        app.editor.registers.first(':', &app.editor).as_deref(),
+                        Some("normal A;")
+                    );
+                    assert_eq!(app.editor.documents.len(), 1);
+                }),
+            ),
+        ],
+        false,
+    )
+    .await?;
+
+    // Insert mode can edit the trailing line; `<CR>` in Insert mode executes it.
+    assert_text("foo\n", "q:inormal A!<ret>", "foo!\n").await?;
+
+    // `<Esc>` in Normal mode cancels the window and restores the source buffer.
+    let mut app = AppBuilder::new()
+        .with_input_text(with_marker("foo\n"))
+        .build()?;
+    app.editor.registers.push(':', "normal A;".to_string())?;
+    test_key_sequence(
+        &mut app,
+        Some("q:<esc>"),
+        Some(&|app| {
+            assert!(app.editor.cmdwin.is_none());
+            assert_eq!(app.editor.documents.len(), 1);
+            assert_eq!(helix_view::doc!(app.editor).text().to_string(), "foo\n");
+        }),
+        false,
+    )
+    .await?;
+
+    // `:q` typed from inside the command-line window only closes the window.
+    let mut app = AppBuilder::new()
+        .with_input_text(with_marker("foo\n"))
+        .build()?;
+    app.editor.registers.push(':', "normal A;".to_string())?;
+    test_key_sequence(
+        &mut app,
+        Some("q::q<ret>"),
+        Some(&|app| {
+            assert!(app.editor.cmdwin.is_none());
+            assert_eq!(helix_view::doc!(app.editor).text().to_string(), "foo\n");
+        }),
+        false,
+    )
+    .await?;
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn vim_cmdwin_search_history() -> anyhow::Result<()> {
+    // `q/` executes a forward search from the search history.
+    let mut app = AppBuilder::new()
+        .with_input_text(with_marker("one\ntwo\none\n"))
+        .build()?;
+    app.editor.registers.push('/', "two".to_string())?;
+    test_key_sequences(
+        &mut app,
+        vec![
+            (
+                Some("q/"),
+                Some(&|app| {
+                    assert!(app.editor.cmdwin.is_some());
+                    let (_, doc) = helix_view::current_ref!(app.editor);
+                    assert_eq!(doc.text().to_string(), "two\n");
+                }),
+            ),
+            (
+                Some("k<ret>"),
+                Some(&|app| {
+                    assert!(app.editor.cmdwin.is_none());
+                    let (view, doc) = helix_view::current_ref!(app.editor);
+                    let text = doc.text().slice(..);
+                    assert_eq!(
+                        doc.selection(view.id).primary().slice(text).to_string(),
+                        "two"
+                    );
+                    assert_eq!(app.editor.search_highlight.as_deref(), Some("two"));
+                    assert_eq!(app.editor.vim_search_pattern.as_deref(), Some("two"));
+                    assert_eq!(
+                        app.editor.registers.first('/', &app.editor).as_deref(),
+                        Some("two")
+                    );
+                    assert_eq!(app.editor.documents.len(), 1);
+                }),
+            ),
+        ],
+        false,
+    )
+    .await?;
+
+    // `q?` searches backward using the shared search history.
+    let mut app = AppBuilder::new()
+        .with_input_text(with_marker("one\ntwo\n#[o|]#ne\n"))
+        .build()?;
+    app.editor.registers.push('/', "one".to_string())?;
+    test_key_sequence(
+        &mut app,
+        Some("q?k<ret>"),
+        Some(&|app| {
+            assert!(app.editor.cmdwin.is_none());
+            let (view, doc) = helix_view::current_ref!(app.editor);
+            let text = doc.text().slice(..);
+            let selection = doc.selection(view.id);
+            assert_eq!(selection.primary().slice(text).to_string(), "one");
+            assert_eq!(text.char_to_line(selection.primary().from()), 0);
+        }),
+        false,
+    )
+    .await?;
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn vim_cmdwin_bindings() -> anyhow::Result<()> {
+    let keymaps = default_keymap();
+    let normal = keymaps.get(&helix_view::document::Mode::Normal).unwrap();
+    let insert = keymaps.get(&helix_view::document::Mode::Insert).unwrap();
+    assert_binding(normal, "<ret>", "vim_cmdwin_execute");
+    assert_binding(insert, "<ret>", "vim_insert_enter");
+    assert_binding(normal, "q", "vim_record_macro");
     Ok(())
 }

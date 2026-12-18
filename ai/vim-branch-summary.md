@@ -62,6 +62,12 @@
   - `vim_move_word_next_start/prev_start/next_end/prev_end` 及 long/WORD 版本；直接字符类扫描实现 Vim 的 keyword / 标点符号组 / 空白（含换行）语义，支持 count，不依赖 Helix `word_move` 返回的选区跨度；目标写成 `Range::point(target)`（`set_selection` 会规范为 1 宽光标）。
   - `vim_find_next_char`/`vim_find_prev_char`/`vim_till_char`/`vim_till_prev_char`：基于 `search::find_nth_char`，通过 `cx.editor.apply_motion` 记录 last motion 支持 `;` 重复；结果只定位单光标，不再留下从原位置到目标位置的 Helix 长选区；支持 `<Enter>` 按行处理（从父模块 `commands.rs` 的 `find_char_line_ending_motion` 逻辑移植改写为单光标）。
   - 目的：修复 `ev`、`bv` 选中整个单词的问题，确保普通模式移动是 Vim 光标语义；`w/b/e/W/B/E/ge/gE/f/F/t/T` 在 `keymap/default.rs` 中均已改为这些命令。操作符系统内部的 motion 计算保持原有实现（已有测试通过）。
+- **命令/搜索历史窗口（`q:`/`q/`/`q?`）**：
+  - `Editor.cmdwin: Option<CmdwinState>`（`helix-view/src/editor.rs`）记录 scratch doc、来源 view/doc 和 `CmdwinKind::{Command,SearchForward,SearchBackward}`；新增 `Editor::new_scratch_document` 与 `Editor::replace_view_document`（不记录 docs_access_history、不自动删除空 scratch）。
+  - `vim_open_cmdwin` 读取 `:` 或 `/` 历史（`Registers::read` 是 newest-first，反转为 oldest-first，末尾追加空行），光标落在最后空行；普通 `q` 的 `on_next_key` 分派 `:`/`/`/`?` 到 cmdwin，字母仍录制宏；录制中使用 `q` 仍结束录制。禁止嵌套（E1292）。
+  - `<CR>`：Normal 模式新增 `ret => vim_cmdwin_execute`；Insert 模式 `ret => vim_insert_enter`（cmdwin 内执行，否则 `insert::insert_newline`）。q: 取当前行，关闭并恢复来源 view 后调用 `execute_command_line`；非空且不同于最近历史时 push 到 `:` 寄存器。q///q? 取当前行（不 trim，保留搜索空格），push `/` 历史、设置 `search_highlight`/`vim_search_pattern`（`(?i)` smart-case 规则同 `/`），再 `search_impl` 前/后向搜索。
+  - 关闭：`cmdwin_close` 恢复 source view/doc、关闭并删除 scratch；Normal `<Esc>`、`<C-c>`（`vim_cancel`）、`q: 内 :q/:quit/:close/:exit/:xit`（`execute_command_line` 特判）关闭；Insert `<Esc>` 先回 Normal；Select 退出仍走 `vim_exit_visual`。只执行行会进入历史，其他编辑随 scratch 删除。
+  - scratch 上普通 Vim 编辑/移动全部可用；Normal 模式仍只显示光标。
 
 ### 3.2 `helix-term/src/commands/typed.rs`
 
@@ -69,10 +75,25 @@
   - `VimRangeAddress`/`VimRangeExpr`、`vim_parse_address`、`vim_parse_range_prefix`、`vim_resolve_address`、`vim_resolve_range`、`vim_last_line`、`vim_select_line_range`：支持 `%`、`.`、`$`、`'<`、`'>`、行号、`a,b` / `a;b`。
   - `execute_command_line`：处理数字跳转、范围命令、`:range!cmd`（调用 `shell(..., ShellBehavior::Replace)` 过滤选区行）、`:range w !cmd` 与无范围 `:w !cmd`（调用 `vim_run_write_shell`，通过 `shell_impl_async` 传 stdin 并在 Markdown popup 显示输出）、以及无范围 shell 命令等；持久化范围状态。
   - `normal` 命令（typed command）：在范围行上执行 Vim normal 命令子集（见 `book/src/from-vim.md`：`A/I/i/a/o/O` 、`x/D/s/r` 等）；尚未是完整 Vim `:normal`。
-  - `vim_write_shell_command` + `vim_run_write_shell`：当前 `w !cmd` 仍是 Helix 管道捕获+popup 模型，不是真终端。
+  - `vim_write_shell_command` + `vim_run_write_shell`：改为 `run_shell_on_terminal`，不再在建当前 buffer 中开 shell popup。
+  - 无范围 `!cmd`（Vim `:!cmd`）在 `execute_command_line` 顶层识别并交给 `run_shell_on_terminal`；`:sh` 无参数走交互 shell，`:sh cmd`/`run-shell-command` 走命令执行。
+  - `run_shell_on_terminal`：真实 tty（`terminal::can_handoff()` 为真）时 push `TerminalRequest` 到全局队列，由 `Application` 事件循环执行；否则（integration、管道、Windows）同步 `shell_impl` 捕获输出，把输出（换行替空格）或 `Command run` 写入状态栏。`:range!cmd`/`:pipe` 仍走 pipe 过滤并写回 buffer。
   - `command_mode` 预填 `'<,'>`（从可视范围进入 `:` 时）。
 
-### 3.3 `helix-term/src/commands.rs`
+### 3.3 `helix-term/src/terminal.rs` 与 `application.rs`（shell 终端交接）
+
+- 新增 `terminal::TerminalRequest` 全局队列（`shell`, `command: Option<String>`, `stdin: Option<String>`, `display`, `wait_after_exit`）与 `can_handoff()`（非 Windows、非 integration 且 stdin/stdout 都是 tty）。
+- `Application` 事件循环在每轮事件处理后若队列非空则 `handle_terminal_requests` → `run_terminal_request` 并重绘：
+  1. `restore_term()`（退出 raw/alt screen/鼠标/扩展）；
+  2. 临时忽略 `SIGTTOU`/`SIGTTIN`；
+  3. `std::process::Command` 启动 `shell[0] shell[1..] cmd`（交互 shell 则只启动 `shell[0]`），stdout/stderr 继承 tty，stdin 默认继承、`Some(input)` 时 pipe 并由线程写入；`pre_exec` + 父进程双重 `setpgid(0,0)` 放入独立进程组，`tcsetpgrp` 交给子进程前台；
+  4. `child.wait()`；回收前台进程组到 Helix；恢复信号处理；
+  5. 成功时打印 `Press ENTER or type command to continue` 并 `read_line` 等回车；
+  6. `terminal.claim()`（重试 10 次）、`compositor.resize`、`terminal.clear`、`needs_redraw`，回到事件循环重绘。
+- 这样 `Ctrl-C` 只发给前台子进程，不会触发 Helix 自己的 SIGINT 退出逻辑；`:!`/`:sh`/`:w !` 都是 Vim 风格真实终端体验，不做 `SIGTSTP` 挂起。
+- `normal_mode` 增加 cmdwin 分支：Insert → 回 Normal；Normal → `vim_cmdwin_cancel`；Select → `vim_exit_visual`。
+
+### 3.4 `helix-term/src/commands.rs`
 
 - 静态命令表注册 Vim 命令（operator、可视、多光标、宏、文本对象、Vim 搜索/移动/查找等）。
 - `normal_mode`：Select 退出走 `vim_exit_visual`；`was_normal` 时清空 `search_highlight`；调用 `take_vim_multi_cursor()` 且标记为真时 `vim_collapse_selections`。
@@ -108,8 +129,8 @@
 ### 3.7 文档与测试
 
 - 文档更新：`book/src/from-vim.md`、`keymap.md`、`lsp.md`、`pickers.md`、`jumplist.md`、`commands.md`、`surround.md`、`textobjects.md`、`editor.md`。
-- `helix-term/tests/test/commands/vim.rs`：21 个 Vim 集成测试，包括：
-  `vim_default_keymap_bindings`、`vim_word_operators`、`vim_line_operators_and_counts`、`vim_text_objects`、`vim_case_operators`、`vim_indent_and_match_bracket`、`vim_visual_mode_operations`、`vim_dot_repeat`、`vim_visual_last_selection`、`vim_visual_textobject_aliases`、`vim_runtime_popup_hints`、`vim_search_case_and_highlight`、`vim_star_search_word`、`vim_normal_motions_use_cursor_semantics`、`vim_gc_comment_bindings`、`ex_visual_range_prefill_and_filter`、`ex_line_ranges_and_shell_filters`、`ex_normal_command_actions`、`vim_visual_line_and_block`、`vim_multi_cursor`、`vim_macros`。
+- `helix-term/tests/test/commands/vim.rs`：24 个 Vim 集成测试，包括：
+  `vim_default_keymap_bindings`、`vim_word_operators`、`vim_line_operators_and_counts`、`vim_text_objects`、`vim_case_operators`、`vim_indent_and_match_bracket`、`vim_visual_mode_operations`、`vim_dot_repeat`、`vim_visual_last_selection`、`vim_visual_textobject_aliases`、`vim_runtime_popup_hints`、`vim_search_case_and_highlight`、`vim_star_search_word`、`vim_normal_motions_use_cursor_semantics`、`vim_gc_comment_bindings`、`ex_visual_range_prefill_and_filter`、`ex_line_ranges_and_shell_filters`、`ex_normal_command_actions`、`vim_visual_line_and_block`、`vim_multi_cursor`、`vim_macros`、`vim_cmdwin_command_history`、`vim_cmdwin_search_history`、`vim_cmdwin_bindings`。
 - 受键位/语义变化影响的 Helix 自带测试已适配（Space 菜单改 `Alt-Space`、注释 `gcc`、宏语法、Esc 折叠选区、insert 测试等）；后续改键位时注意 `helix-term/tests/test/commands/insert.rs`、`movement.rs`、`splits.rs`、`write.rs`、`commands.rs` 等。
 
 ## 4. 重要取舍与决策记录
@@ -126,22 +147,18 @@
    - 用户明确认为 **`*` 不应污染 `/` 寄存器**（与 Vim 原生略有不同）：模式存 `Editor.vim_search_pattern`，`n`/`N` 改走 `vim_search_next`/`vim_search_prev`；`/` 寄存器保持用户原值。
    - Vim 文档说明 `*`/`#` 用 `ignorecase` 而非 `smartcase`；Helix 只有 `smart_case` 开关，因此 `smart_case=true` 时用 `(?i)` 内联，默认 false 严格。
 9. **普通模式 motion 必须是单光标语义**：用户发现 `ev`/`bv` 选中整个单词，指出 Helix 的“移动留下选区跨度”语义未清除。最终将 `w/b/e/W/B/E/ge/gE` 改为直接字符类扫描（keyword vs 标点组 vs 空白/换行）单光标目标；`f/F/t/T` 改为单光标并记录 last motion 供 `;`。`%`、`0/^/$`、`G/gg` 等原有 Helix 命令也基本返回 `Range::point`，`set_selection` 会 `ensure_invariants` 规范到最小 1 宽。操作符系统内部 motion 仍用原实现，测试保持通过。
-10. **Ex/命令行与 shell 集成讨论（尚未实现）**：
-   - Helix 命令行是 typed-command 分发 + prompt（有签名/补全），不是 Vim Ex 解释器。我们加的 Ex range/`:normal`/`:range!`/`:w !` 是有限兼容层，不代表完整 Ex。
-   - Helix 进程模型：`commands.rs::shell_impl_async` 使用 `tokio::process::Command` 启动 `shell[0] shell[1..] cmd`，stdout/stderr 全部 `Stdio::piped()`，有输入时 stdin pipe，否则 null；等进程结束整体读取；成功但 stderr 非空时优先返回 stderr；UTF-8 lossy；无 PTY/tty、无流式输出、无交互输入。`:run-shell-command`（别名 `sh`、`!`）把输出放到 Markdown popup；`:pipe`/`:insert-output`/`:append-output`/`:pipe-to` 单独实现选区过滤/插入。
-   - 当前分支里：无范围 `:!cmd` 落到 Helix popup；带 range `:!cmd` 走 `shell(Replace)` 作为 buffer filter；`:w !cmd` 走 `vim_run_write_shell` 捕获到 popup；`:sh` 是 `run-shell-command` 的一次性别名，不是交互式 shell。用户对 Helix shell 集成不满意，希望像 Vim 那样把命令交给真实终端，而不是内部逻辑/弹出捕获。
-   - 讨论过的两种方向：
-     - **A 终端交接**：对 `:!`/`:sh`（以及 `w !` 显示）退出 raw/alt-screen，把 tty 交给子进程（或 PTY），等待退出后按回车恢复重绘；可能平台/信号/集成测试非 tty 回退。 
-     - **B 内嵌终端 buffer**：PTY + 终端模拟器（libvterm/类似）做 `:terminal` 风格 buffer；工程量最大。
-   - 用户认为 `C-z` 挂起再回 shell 体验差：shell 不支持 Vim 键位；相对而言 **`q:` 和 `q/`**（Vim 命令行/搜索历史窗口）体验更好。已讨论但**尚未实现**：
-     - `q:` / `q/` / `q?` 打开可编辑历史 scratch buffer，用完整 Vim 模式编辑，`<CR>` 执行当前行，`<Esc>`/`<C-c>` 取消；历史已分别存于 `:` 和 `/` 寄存器（`ui/prompt.rs` 通过 `history_register` 写入），实现可复用现有 prompt/typed Ex 执行逻辑。
-     - 推荐顺序：先做命令行历史窗口（较小、高收益、pure editor buffer），再做交互式终端交接，最后再评估是否做内嵌终端 buffer；`q:` 不解决外部交互程序，终端交接也不给 shell 本身带来 Vim 键位，两者互补。未来动手前先与用户确认范围。
+10. **Ex/命令行与 shell 集成（已实现部分）**：
+   - Helix 命令行是 typed-command 分发 + prompt（有签名/补全），不是 Vim Ex 解释器。我们加的 Ex range/`:normal`/`:range!`/`:w !`/`:!` 是有限兼容层，不代表完整 Ex。
+   - **已实现 `q:`/`q/`/`q?` 命令行窗口**（scratch buffer 方案）和**终端交接 shell 执行**（见 3.3）：`:!cmd`/`:sh`/`:w !cmd` 在真实 tty 上把终端交给前台子进程，stdout/stderr 直接进终端；非 tty 回退同步 pipe 捕获并写状态栏；不再用 popup 展示 shell 结果。`:range!`/`:pipe` 过滤仍用 pipe（需要 stdin/stdout 捕获）。
+   - 仍未做：完整 Ex（`:s`、`:g`、`:r !cmd`、表达式/脚本）；内嵌终端 buffer（PTY + libvterm）做 `:terminal`；q: 窗口未绘制 Vim 左侧类型指示列。`q:` 的 `<C-c>` 采用用户确认过的“取消关闭窗口”（Vim 原版是回到命令行模式保留当前行）；Insert `<Esc>` 回 Normal、Normal `<Esc>` 关闭是便利化取舍。
 
 ## 5. 已知限制与后续建议
 
-- `:normal` 仅实现常用子集；没有 `:s`、`:g`、`:r !cmd`、完整表达式、用户命令、脚本；`q:`/`q/`/`q?` 未实现。
-- `:!`/`:sh`/`:w !` 仍不是 Vim 真终端体验；shell `Stdin` 默认 null，可能使等待 stdin 的命令失败；无 tty 导致颜色/交互/全屏失效；输出全量捕获可能占内存；`shell()` 对多选区逐同步执行；stderr 优先策略可能与直觉不同。
+- `:normal` 仅实现常用子集；没有 `:s`、`:g`、`:r !cmd`、完整表达式、用户命令、脚本；`q:`/`q/`/`q?` 已实现，但 q: 窗口未绘制 Vim 左侧 `:`/`/` 类型列。
+- shell 终端交接仅 Unix 真实 tty；Windows/integration/重定向 stdio 回退为同步 pipe 捕获并写状态栏（无颜色/交互/流式）。`:range!`/`:pipe` 这类过滤器仍需要 stdin/stdout pipe，不走终端交接；交互 shell `:sh` 使用 `shell[0]`。终端交接与进程组/信号逻辑需要用户终端实际手测（integration 测试覆盖回退路径和 cmdwin buffer 行为）。
+- `:!` 非零退出码当前只让子进程直接输出错误，不额外显示 `shell returned N`；回退路径会用 error 状态显示。
 - `vim_search_pattern` 用 `(?i)` 内联存储 smart-case 状态；改 `smart_case` 配置后旧模式的内联 flag 不会自动重算，后续如要更精确可考虑存储 `(pattern, ignore_case)` 结构或在 n/N 重算。注意 `doc_search_highlights` 从 `search_highlight` 字符串重建正则时也会尊重内联 flag。
 - `vim_find_char` 的 line-ending `<Enter>` 分支和 `;` repeat 已移植但不如普通字符测试覆盖充分，后续可补测试。
-- 完整 208 项集成测试在早先提交 `9e7c2771` 曾全部通过；之后受用户环境线程数接近 `ulimit -u 4096` 影响，全量运行出现 `tokio`/`nucleo` 创建线程失败（非断言失败），最终代码后已通过全部 21 个 Vim 测试及关键回归测试。后续新 Session 测试时先检查线程余量、坚持 `--test-threads=1`；如全量失败先看是否 `Resource temporarily unavailable`。
+- 完整 208 项集成测试在早先提交 `9e7c2771` 曾全部通过；之后受用户环境线程数接近 `ulimit -u 4096` 影响，全量运行出现 `tokio`/`nucleo` 创建线程失败（非断言失败），最终代码后已通过全部 24 个 Vim 测试及关键回归测试。后续新 Session 测试时先检查线程余量、坚持 `--test-threads=1`；如全量失败先看是否 `Resource temporarily unavailable`。
+- **本机构建注意**：`/tmp` 是 10M tmpfs，无法放 `CARGO_HOME` 或 rustc 临时文件；本次会话将 `~/.cargo` 复制到 `target/cargo-home` 并把未解包 crate 手动解包（`.cargo-ok` 写 `{"v":1}`），同时设置 `TMPDIR=target/tmp`。如果后续环境仍无 `/tmp/cargo-home`，可用同样方式或调整环境后运行测试。
 - 新改动继续遵守：不动 `master`、不杀用户 vim、不改工作区/`/tmp` 之外文件、`.workbuddy/` 不删，完成测试后 `cargo fmt --all -- --check` 并提交到 `feat_agent_mod_vim`。

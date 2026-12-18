@@ -36,6 +36,9 @@
 > mode (`v` character, `V` line, `Ctrl-v` block) and Helix selection-first
 > commands. `Ctrl-n`/`Ctrl-p`/`Ctrl-x`/`Ctrl-c` provide vim-multiple-cursors
 > style multi-cursor selection, and `q{reg}`/`@{reg}` record and replay macros.
+> `q:`/`q/`/`q?` open the command/search history in an editable scratch buffer
+> (press `<CR>` on a line to execute it; `<Esc>` in normal mode or `:q` closes
+> it). `:!cmd`/`:sh` run shell commands on the real terminal instead of a popup.
 > See [Migrating from Vim](./from-vim.md) for the full mapping table.
 
 ## Normal mode

@@ -6,7 +6,8 @@
 - 仓库：`/home/ferne/code/self-proj/helix`（Helix 编辑器 Rust 源码）。
 - 当前工作分支：`feat_agent_mod_vim`。**绝不要修改或提交到 `master`**。
 - 目标：在 Helix 的选择优先（selection-first）架构上，实现接近 Vim/Neovim 的键位与语义；保留 Helix 独有能力但改绑到 `Alt-*` / `Alt-Space`。
-- 截至手写文档时分支 HEAD：`74821837`（当前 Vim 相关改动累计于 `d4be3147`、`9971957c`、`5ebbdc78`、`9e7c2771`、`b68ef3a7`、`74821837`；文档提交见 `git log -1`）。
+- 在 `74821837` 及文档提交之后，当前又新增了 `q:`/`q/`/`q?` 命令/搜索历史窗口和 shell 终端交接（`terminal.rs`/`application.rs`/`typed.rs`/`vim.rs`），见 `git log -3` 和 `ai/vim-branch-summary.md`。
+- 此前 Vim 相关改动累计于 `d4be3147`、`9971957c`、`5ebbdc78`、`9e7c2771`、`b68ef3a7`、`74821837`。
 
 ## 必须遵守的约束
 - **不要改动 `master` 分支**；所有提交留在 `feat_agent_mod_vim`。
@@ -32,17 +33,18 @@ cargo test --offline -p helix-term --features integration --test integration \
 - `CARGO_PROFILE_TEST_DEBUG=0` 规避 `rust-lld` OOM（`ulimit -v` 限制）。
 - 若 Cargo 解包 registry 失败，缓存/已解包源在 `/tmp/cargo-home`；`.cargo-ok` 内容必须是 `{"v":1}`。
 - 格式检查：`cargo fmt --all -- --check`；diff 检查：`git diff --check`。
-- 当前 `test::commands::vim` 共 **21** 个集成测试，最近一次全部通过；最新完整 208 项套件在早先提交 `9e7c2771` 曾 208/208 通过，之后本机用户线程数接近 `ulimit -u 4096` 时完整套件可能因 `tokio`/`nucleo`/`fork` 失败被环境污染（非断言失败），重跑前先确认线程余量。
+- 当前 `test::commands::vim` 共 **24** 个集成测试，最近一次全部通过（新增 `vim_cmdwin_command_history`、`vim_cmdwin_search_history`、`vim_cmdwin_bindings`）；最新完整 208 项套件在早先提交 `9e7c2771` 曾 208/208 通过，之后本机用户线程数接近 `ulimit -u 4096` 时完整套件可能因 `tokio`/`nucleo`/`fork` 失败被环境污染（非断言失败），重跑前先确认线程余量。
 
 ## 当前功能速览
-- `helix-term/src/commands/vim.rs`：Vim operator-pending（`d/c/y/>/</gu/gU/g~/=` 等 + counts + text objects + `.` repeat）、`v/V/C-v` 可视模式（含块选 `I/A`、块选 `$` ragged-right）、`<C-n>/<C-p>/<C-x>/<C-c>` 多光标、`q{reg}`/`qA`/`@{reg}`/`@@` 宏、Vim `*/#` 词搜索及 `n/N`、单词/查找类普通模式移动（单光标语义）。
-- `helix-term/src/commands/typed.rs`：自定义 Ex 行范围解析、`:normal`（子集）、可视范围 Ex 命令、`:range!cmd` 过滤、`w !cmd`（仍走 popup 捕获）。
+- `helix-term/src/commands/vim.rs`：Vim operator-pending（`d/c/y/>/</gu/gU/g~/=` 等 + counts + text objects + `.` repeat）、`v/V/C-v` 可视模式（含块选 `I/A`、块选 `$` ragged-right）、`<C-n>/<C-p>/<C-x>/<C-c>` 多光标、`q{reg}`/`qA`/`@{reg}`/`@@` 宏、Vim `*/#` 词搜索及 `n/N`、单词/查找类普通模式移动（单光标语义）、**`q:`/`q/`/`q?` 命令/搜索历史窗口**（普通 scratch buffer，完整 Vim 编辑，`<CR>` 执行/搜索，`<Esc>`/`<C-c>`/`:q` 关闭恢复来源 buffer）。
+- `helix-term/src/commands/typed.rs`：自定义 Ex 行范围解析、`:normal`（子集）、可视范围 Ex 命令、`:range!cmd` 过滤、`:!cmd`/`:sh`/`:w !cmd` 走真实终端交接。
+- `helix-term/src/terminal.rs` + `application.rs`：shell 命令终端交接请求队列；真实 tty 时 `restore_term` → 子进程 `inherit` stdio + 独立前台进程组 → 等待/按 Enter → `claim` 重绘；非 tty（integration/管道/Windows）回退 pipe 捕获并写入状态栏，不再用 popup 展示 shell 输出。
 - `helix-term/src/commands.rs` / `keymap/default.rs` / `ui/editor.rs` / `ui/mod.rs` / `helix-view/src/editor.rs`：键位映射、搜索高亮、普通模式只显示光标、`SearchConfig.smart_case` 默认 `false`、`search_highlight` 与独立 `vim_search_pattern`。
 - 文档：`book/src/from-vim.md`、`keymap.md`、`editor.md` 等已更新。
 
 ## 当前尚未实现 / 下一步方向（详见 `ai/vim-branch-summary.md`）
-- 命令行仍不是完整 Ex；讨论过但**尚未实现** `q:`/`q/`/`q?` 命令/搜索历史窗口（优先候选：基于 scratch buffer 和 `:`/`/` 历史寄存器，复用已有 Vim 模式和 Ex 执行）。
-- Helix shell 集成（`:!`、`:sh`、`:w !`、`:pipe` 等）目前基于 `shell_impl_async` 的管道捕获/popup，不是真实 tty/PTY；后续可考虑终端交接或内嵌终端 buffer，但尚未改代码。
+- 命令行仍不是完整 Ex（`:s`、`:g`、`:r !cmd`、完整表达式/脚本等未实现）；`q:`/`q/`/`q?` 已实现。
+- shell 集成已实现“终端交接”（非 PTY）：`:!cmd`/`:sh`/`:w !cmd` 真实 tty 子进程、独立前台进程组、`Press ENTER` 返回；暂无内嵌终端 buffer（PTY + libvterm）做 `:terminal`。真实 tty 路径依赖本机终端，integration 测试覆盖的是非 tty 回退路径。
 - 其他已知边界见 `ai/vim-branch-summary.md` 的「已知限制」与「决策记录」。
 
 ## 工作日志

@@ -172,6 +172,7 @@ available motions and text objects (including Vim aliases such as `b`/`B`/`t`).
 | `"a` | `"a` | select register `a` before yank/delete/paste |
 | `qa` ... `q` | `qa` ... `q` | record macro into register `a`; `qA` appends |
 | `@a` / `@@` | `@a` / `@@` | replay register `a` / repeat the last macro |
+| `q:` / `q/` / `q?` | `q:` / `q/` / `q?` | open command-line / search history window |
 | `"_` | `"_` | black-hole register |
 | `"+` / `"*` | `"+` / `"*` | system / primary clipboard |
 
@@ -189,8 +190,33 @@ Supported Ex-style range commands include:
 | `'<,'>normal A;` | Execute Vim normal-mode commands on every line in the range (`normal`/`norm`/`normal!`). Supports insertion commands (`A`, `I`, `i`, `a`, `o`, `O`), deletion (`x`, `D`, `s`, `r`). |
 | `'<,'>!tr a-z A-Z` | Filter the selected lines through a shell command, replacing the range with the command output (same as `:pipe`). |
 | `'<,'>pipe cmd` | Same filtering via Helix's existing `:pipe` command, now range-aware. |
-| `'<,'>w !cat` | Send the range (or whole buffer without a range) to a shell command as stdin and display its output in a popup. |
+| `'<,'>w !cat` | Send the range (or whole buffer without a range) to a shell command as stdin; output is shown on the terminal (status line when no tty is available), not in a popup. |
 | `:%normal A;` | Apply the normal command to every line in the file. |
+| `:!cmd` | Run a shell command on the real terminal, with stdin/stdout/stderr attached to the tty and a `Press ENTER` prompt afterwards; in non-tty contexts output is captured into the status line. |
+| `:sh` | Start an interactive shell on the terminal; `:sh cmd` runs `cmd` like `:!cmd`. |
+
+### Command-line window (`q:`, `q/`, `q?`)
+
+`q:` opens the `:` history, `q/` the forward search history and `q?` the
+backward search history (search and backward search share the same history)
+in an ordinary scratch buffer that supports all normal/insert editing. The
+history is shown oldest first with an empty trailing line; the cursor starts
+on that last line. Like Vim:
+
+- `<CR>` in normal or insert mode executes the line under the cursor and
+  closes the window. For `q:` the line is executed as an Ex command against
+  the original buffer; for `q/`/`q?` it becomes the search pattern in that
+  direction.
+- Insert mode can edit history lines before executing them. Only the executed
+  line survives; other edits are discarded with the scratch buffer.
+- `<Esc>` (normal mode), `<C-c>`, or `:q` typed inside the window close it
+  without executing anything and restore the original buffer. `<Esc>` in
+  insert mode first returns to normal mode.
+- A command-line window cannot be opened from within another one (no
+  nesting).
+
+For example, run `q:` and edit/execute a previous Ex command, or `q/` and
+press `k<CR>` to repeat an older search pattern.
 
 For example, select lines in visual mode and run `:'<,'>normal A;` to append `;`
 to each selected line, or `:'<,'>!cc -E -` to preprocess them through `cc -E`.
@@ -230,9 +256,10 @@ selection.
   mode (`v`, `V`,
   `Ctrl-v`) and while Helix selection-first commands are active.
 - **Named marks (`ma`), replace mode (`R`) and the full Ex command set** are
-  not implemented; visual marks `'<`/`'>` and range Ex commands (`:normal`,
-  `:!`, `:w !`) are supported as described above. Use `C-s`/`Alt-Space j`
-  jumplist for named locations, `:format`/`=` for formatting, `:reload`, etc.
+  not implemented; the command-line window (`q:`, `q/`, `q?`), visual marks
+  `'<`/`'>` and range Ex commands (`:normal`, `:!`, `:w !`) are supported as
+  described above. Use `C-s`/`Alt-Space j` jumplist for named locations,
+  `:format`/`=` for formatting, `:reload`, etc.
   `f`/`F`/`t`/`T` motions are not line-confined.
 
 ## Delete/Change Commands
@@ -342,7 +369,7 @@ reload a file from disk:
 
 run shell command:
 * vim: `:!command`
-* helix: `:sh command` (or `!command` to insert its output into the buffer; `Alt-Space |` pipes selections through a shell command)
+* helix: `:!command` (or `:sh command`; `:sh` alone starts an interactive shell on the terminal. `:w !command` pipes the buffer/range to stdin and shows its output on the terminal; there is no popup.) Use `Alt-Space |` / `:insert-output` to pipe through shell commands as Helix buffer edits.
 
 setting a bookmark (bookmarking a location):
 * vim: `ma` to set bookmark with name a. Use `` `a `` to go back to this bookmarked location.

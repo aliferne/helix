@@ -2785,31 +2785,52 @@ fn run_shell_command(
         return Ok(());
     }
 
-    let shell = cx.editor.config().shell.clone();
     let args = args.join(" ");
-
-    let callback = async move {
-        let output = shell_impl_async(&shell, &args, None).await?;
-        let call: job::Callback = Callback::EditorCompositor(Box::new(
-            move |editor: &mut Editor, compositor: &mut Compositor| {
-                if !output.trim().is_empty() {
-                    let contents = ui::Markdown::new(
-                        format!("```sh\n{}\n```", output.trim_end()),
-                        editor.syn_loader.clone(),
-                    );
-                    let popup = Popup::new("shell", contents).position(Some(
-                        helix_core::Position::new(editor.cursor().0.unwrap_or_default().row, 2),
-                    ));
-                    compositor.replace_or_push("shell", popup);
-                }
-                editor.set_status("Command run");
-            },
-        ));
-        Ok(call)
-    };
-    cx.jobs.callback(callback);
+    if args.is_empty() {
+        // Vim's `:sh` opens an interactive shell.
+        run_shell_on_terminal(cx, None, None, String::new(), false);
+    } else {
+        run_shell_on_terminal(cx, Some(args.clone()), None, format!(":!{args}"), true);
+    }
 
     Ok(())
+}
+
+/// Run a shell command either by handing the terminal over to a foreground
+/// child process (Vim-like `:!`) or, when no tty is available (integration
+/// tests, redirected stdio, Windows), by capturing output and showing it in
+/// the status line.
+fn run_shell_on_terminal(
+    cx: &mut compositor::Context,
+    command: Option<String>,
+    stdin: Option<String>,
+    display: String,
+    wait_after_exit: bool,
+) {
+    let shell = cx.editor.config().shell.clone();
+    if crate::terminal::can_handoff() {
+        crate::terminal::push(crate::terminal::TerminalRequest {
+            shell,
+            command,
+            stdin,
+            display,
+            wait_after_exit,
+        });
+        return;
+    }
+
+    let cmd = command.unwrap_or_default();
+    match shell_impl(&shell, &cmd, stdin.map(Rope::from)) {
+        Ok(output) => {
+            let output = output.trim();
+            if output.is_empty() {
+                cx.editor.set_status("Command run");
+            } else {
+                cx.editor.set_status(output.replace(['\r', '\n'], " "));
+            }
+        }
+        Err(err) => cx.editor.set_error(err.to_string()),
+    }
 }
 
 fn reset_diff_change(
@@ -4413,32 +4434,13 @@ fn vim_write_shell_command(input: &str) -> Option<&str> {
 }
 
 fn vim_run_write_shell(cx: &mut compositor::Context, cmd: &str, input_text: String) {
-    let shell = cx.editor.config().shell.clone();
-    let cmd = cmd.to_string();
-    let callback = async move {
-        let input = Rope::from(input_text);
-        let output = super::shell_impl_async(&shell, &cmd, Some(input))
-            .await?
-            .to_string();
-        let call: job::Callback = Callback::EditorCompositor(Box::new(
-            move |editor: &mut Editor, compositor: &mut Compositor| {
-                if !output.trim().is_empty() {
-                    let contents = ui::Markdown::new(
-                        format!("```sh\n{}\n```", output.trim_end()),
-                        editor.syn_loader.clone(),
-                    );
-                    let popup = Popup::new("shell", contents).position(Some(
-                        helix_core::Position::new(editor.cursor().0.unwrap_or_default().row, 2),
-                    ));
-                    compositor.replace_or_push("shell", popup);
-                } else {
-                    editor.set_status("Shell command run");
-                }
-            },
-        ));
-        Ok(call)
-    };
-    cx.jobs.callback(callback);
+    run_shell_on_terminal(
+        cx,
+        Some(cmd.to_string()),
+        Some(input_text),
+        format!(":w !{cmd}"),
+        true,
+    );
 }
 
 fn execute_command_text(
@@ -4457,7 +4459,7 @@ fn execute_command_text(
     }
 }
 
-fn execute_command_line(
+pub(super) fn execute_command_line(
     cx: &mut compositor::Context,
     input: &str,
     event: PromptEvent,
@@ -4466,6 +4468,37 @@ fn execute_command_line(
     let (command, rest, _) = command_line::split(input);
     if command.is_empty() {
         return Ok(());
+    }
+
+    // Vim `:!cmd` at the top level: run the shell command on the terminal
+    // instead of opening a popup.
+    if let Some(shell_cmd) = input.strip_prefix('!') {
+        if event != PromptEvent::Validate {
+            return Ok(());
+        }
+        let shell_cmd = shell_cmd.trim_start();
+        if shell_cmd.is_empty() {
+            bail!("missing shell command");
+        }
+        run_shell_on_terminal(
+            cx,
+            Some(shell_cmd.to_string()),
+            None,
+            format!(":!{shell_cmd}"),
+            true,
+        );
+        return Ok(());
+    }
+
+    // Vim command-line window: `:q` (and friends) closes the window instead of
+    // quitting the editor.
+    if cx.editor.cmdwin.is_some() && event == PromptEvent::Validate {
+        let trimmed = input.trim_end();
+        let base = trimmed.strip_suffix('!').unwrap_or(trimmed).trim_end();
+        if matches!(base, "q" | "quit" | "close" | "exit" | "xit") {
+            crate::commands::vim::cmdwin_close(cx.editor);
+            return Ok(());
+        }
     }
 
     // If command is numeric, interpret as line number and go there.

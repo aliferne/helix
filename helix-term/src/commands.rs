@@ -662,6 +662,8 @@ impl MappableCommand {
         vim_cancel, "Vim cancel/leave visual or multi-cursor mode",
         vim_record_macro, "Vim record macro",
         vim_replay_macro, "Vim replay macro",
+        vim_cmdwin_execute, "Vim execute command-line window line",
+        vim_insert_enter, "Vim insert Enter or accept command-line window line",
         vim_toggle_case_char, "Vim toggle case of character",
         vim_replace_char, "Vim replace characters",
         vim_visual_paste, "Vim visual paste replacing selection",
@@ -4090,6 +4092,24 @@ fn open_above(cx: &mut Context) {
 
 fn normal_mode(cx: &mut Context) {
     let was_normal = cx.editor.mode == Mode::Normal;
+    if cx.editor.cmdwin.is_some() {
+        match cx.editor.mode {
+            // Vim: <Esc> in Insert mode leaves Insert first.
+            Mode::Insert => {
+                cx.editor.enter_normal_mode();
+                return;
+            }
+            // From Normal mode <Esc> cancels the command-line window.
+            Mode::Normal => {
+                vim_cmdwin_cancel(cx);
+                return;
+            }
+            Mode::Select => {
+                vim_exit_visual(cx);
+                return;
+            }
+        }
+    }
     if cx.editor.mode == Mode::Select {
         vim_exit_visual(cx);
     }

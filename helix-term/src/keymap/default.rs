@@ -217,6 +217,7 @@ pub fn default() -> HashMap<Mode, KeyTrie> {
 
         "q" => vim_record_macro,
         "@" => vim_replay_macro,
+        "ret" => vim_cmdwin_execute,
 
         ">" => vim_indent,
         "<" => vim_unindent,
@@ -481,7 +482,8 @@ pub fn default() -> HashMap<Mode, KeyTrie> {
         "C-k" => kill_to_line_end,
         "C-h" | "backspace" | "S-backspace" => delete_char_backward,
         "C-d" | "del" => delete_char_forward,
-        "C-j" | "ret" => insert_newline,
+        "C-j" => insert_newline,
+        "ret" => vim_insert_enter,
         "tab" => smart_tab,
         "S-tab" => insert_tab,
 

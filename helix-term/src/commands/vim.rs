@@ -8,6 +8,7 @@
 //! working.
 
 use super::*;
+use helix_view::editor::{CmdwinKind, CmdwinState};
 use std::cell::{Cell, RefCell};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1779,6 +1780,10 @@ pub fn vim_collapse_selections(cx: &mut Context) {
 /// `<C-c>`: leave visual/multi-cursor mode and collapse to the primary cursor.
 pub fn vim_cancel(cx: &mut Context) {
     cx.editor.autoinfo = None;
+    if cx.editor.cmdwin.is_some() {
+        cmdwin_close(cx.editor);
+        return;
+    }
     take_vim_multi_cursor();
     let (view, doc) = current!(cx.editor);
     let text = doc.text().slice(..);
@@ -1830,6 +1835,9 @@ pub fn vim_record_macro(cx: &mut Context) {
         &[
             ("a-z", "Record into register"),
             ("A-Z", "Append to register"),
+            (":", "Open command-line history (q:)"),
+            ("/", "Open search history (q/)"),
+            ("?", "Open backward search history (q?)"),
         ],
     ));
     cx.on_next_key(move |cx, event| {
@@ -1837,16 +1845,209 @@ pub fn vim_record_macro(cx: &mut Context) {
         let Some(ch) = event.unmodified_char() else {
             return;
         };
-        if !ch.is_ascii_alphabetic() {
-            cx.editor.set_error("Macro register must be a letter");
-            return;
+        match ch {
+            ':' => vim_open_cmdwin(cx, CmdwinKind::Command),
+            '/' => vim_open_cmdwin(cx, CmdwinKind::SearchForward),
+            '?' => vim_open_cmdwin(cx, CmdwinKind::SearchBackward),
+            ch if ch.is_ascii_alphabetic() => {
+                cx.editor.macro_recording = Some((ch, Vec::new()));
+                cx.editor.set_status(format!(
+                    "Recording macro to register [{}]",
+                    ch.to_ascii_lowercase()
+                ));
+            }
+            _ => cx.editor.set_error("Macro register must be a letter"),
         }
-        cx.editor.macro_recording = Some((ch, Vec::new()));
-        cx.editor.set_status(format!(
-            "Recording macro to register [{}]",
-            ch.to_ascii_lowercase()
-        ));
     });
+}
+
+/// Open the Vim command-line window (`q:`, `q/`, `q?`).
+fn vim_open_cmdwin(cx: &mut Context, kind: CmdwinKind) {
+    if cx.editor.cmdwin.is_some() {
+        cx.editor
+            .set_error("E1292: Command-line window is already open");
+        return;
+    }
+
+    let (view_id, source_doc) = {
+        let view = view!(cx.editor);
+        (view.id, view.doc)
+    };
+    let register = match kind {
+        CmdwinKind::Command => ':',
+        CmdwinKind::SearchForward | CmdwinKind::SearchBackward => '/',
+    };
+    let mut history: Vec<String> = cx
+        .editor
+        .registers
+        .read(register, cx.editor)
+        .into_iter()
+        .flatten()
+        .map(|value| value.into_owned())
+        .collect();
+    // `Registers::read` yields newest first; the window shows oldest first.
+    history.reverse();
+    // Vim appends an empty last line for the command currently being typed.
+    history.push(String::new());
+
+    let doc_id = cx
+        .editor
+        .new_scratch_document(Rope::from(history.join("\n")));
+    {
+        let doc = doc_mut!(cx.editor, &doc_id);
+        doc.ensure_view_init(view_id);
+        let text = doc.text().slice(..);
+        let last_line = text.len_lines().saturating_sub(1);
+        let pos = text.line_to_char(last_line);
+        doc.set_selection(view_id, Selection::point(pos));
+    }
+
+    cx.editor.cmdwin = Some(CmdwinState {
+        doc: doc_id,
+        view: view_id,
+        source_doc,
+        source_view: view_id,
+        kind,
+    });
+    cx.editor.replace_view_document(view_id, doc_id);
+    cx.editor.mode = Mode::Normal;
+    let scrolloff = cx.editor.config().scrolloff;
+    let (view, doc) = current!(cx.editor);
+    view.ensure_cursor_in_view(doc, scrolloff);
+}
+
+/// Restore the view/buffer that q:/q/ was opened from and delete the scratch
+/// command-line buffer.
+fn finish_cmdwin(editor: &mut Editor, state: CmdwinState) {
+    let source_available = editor.documents.contains_key(&state.source_doc)
+        && editor.tree.try_get(state.source_view).is_some();
+    if source_available {
+        editor.replace_view_document(state.source_view, state.source_doc);
+        editor.focus(state.source_view);
+    }
+    if editor.documents.contains_key(&state.doc) {
+        let _ = editor.close_document(state.doc, true);
+    }
+    editor.mode = Mode::Normal;
+}
+
+/// Close the command-line window without executing anything.
+pub fn cmdwin_close(editor: &mut Editor) {
+    if let Some(state) = editor.cmdwin.take() {
+        finish_cmdwin(editor, state);
+    }
+}
+
+/// Close the command-line window (`<Esc>`/`<C-c>` while in it).
+pub fn vim_cmdwin_cancel(cx: &mut Context) {
+    cx.editor.autoinfo = None;
+    cmdwin_close(cx.editor);
+    vim_clear_visual_state();
+}
+
+fn cmdwin_current_line(editor: &Editor) -> Option<(String, CmdwinKind)> {
+    let state = editor.cmdwin?;
+    let (view, doc) = current_ref!(editor);
+    let text = doc.text().slice(..);
+    let pos = doc.selection(view.id).primary().cursor(text);
+    let line = text.line(text.char_to_line(pos));
+    let line = line
+        .chars()
+        .collect::<String>()
+        .trim_end_matches(['\r', '\n'])
+        .to_string();
+    Some((line, state.kind))
+}
+
+/// Execute the line under the cursor in `q:`/`q/`/`q?`.
+pub fn vim_cmdwin_execute(cx: &mut Context) {
+    let Some(state) = cx.editor.cmdwin else {
+        return;
+    };
+    let Some((line, kind)) = cmdwin_current_line(cx.editor) else {
+        return;
+    };
+
+    cx.editor.cmdwin = None;
+    finish_cmdwin(cx.editor, state);
+
+    match kind {
+        CmdwinKind::Command => {
+            if line.trim().is_empty() {
+                return;
+            }
+            let is_last =
+                cx.editor.registers.first(':', cx.editor).as_deref() == Some(line.as_str());
+            if !is_last {
+                let _ = cx.editor.registers.push(':', line.clone());
+            }
+            let mut cx = crate::compositor::Context {
+                editor: cx.editor,
+                jobs: cx.jobs,
+                scroll: None,
+            };
+            if let Err(err) =
+                super::typed::execute_command_line(&mut cx, &line, crate::ui::PromptEvent::Validate)
+            {
+                cx.editor.set_error(err.to_string());
+            }
+        }
+        CmdwinKind::SearchForward | CmdwinKind::SearchBackward => {
+            if line.is_empty() {
+                return;
+            }
+            let is_last =
+                cx.editor.registers.first('/', cx.editor).as_deref() == Some(line.as_str());
+            if !is_last {
+                let _ = cx.editor.registers.push('/', line.clone());
+            }
+            cx.editor.registers.last_search_register = '/';
+            let config = cx.editor.config();
+            let scrolloff = config.scrolloff;
+            let wrap_around = config.search.wrap_around;
+            let case_insensitive =
+                config.search.smart_case && !line.chars().any(char::is_uppercase);
+            let vim_pattern = if case_insensitive {
+                format!("(?i){line}")
+            } else {
+                line.clone()
+            };
+            let is_crlf = doc!(cx.editor).line_ending == LineEnding::Crlf;
+            let regex = match vim_build_search_regex(&vim_pattern, is_crlf) {
+                Ok(regex) => regex,
+                Err(err) => {
+                    cx.editor.set_error(err);
+                    return;
+                }
+            };
+            cx.editor.search_highlight = Some(line);
+            cx.editor.vim_search_pattern = Some(vim_pattern);
+            let direction = match kind {
+                CmdwinKind::SearchForward => Direction::Forward,
+                CmdwinKind::SearchBackward => Direction::Backward,
+                CmdwinKind::Command => unreachable!(),
+            };
+            super::search_impl(
+                cx.editor,
+                &regex,
+                Movement::Move,
+                direction,
+                scrolloff,
+                wrap_around,
+                true,
+            );
+        }
+    }
+}
+
+/// Insert-mode `<Enter>`: accept the command-line window line, otherwise
+/// behave like a normal newline.
+pub fn vim_insert_enter(cx: &mut Context) {
+    if cx.editor.cmdwin.is_some() {
+        vim_cmdwin_execute(cx);
+    } else {
+        super::insert::insert_newline(cx);
+    }
 }
 
 /// Vim `@{reg}` / `@@`: replay a recorded macro.
