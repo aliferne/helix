@@ -3,7 +3,7 @@ use helix_core::{coords_at_pos, encoding, unicode::width::UnicodeWidthStr, Posit
 use helix_lsp::lsp::DiagnosticSeverity;
 use helix_view::document::DEFAULT_LANGUAGE_NAME;
 use helix_view::{
-    document::{Mode, SCRATCH_BUFFER_NAME},
+    document::{Mode, CMDWIN_BUFFER_NAME, SCRATCH_BUFFER_NAME},
     graphics::Rect,
     theme::Style,
     Document, Editor, View,
@@ -452,7 +452,13 @@ where
         let path = rel_path
             .as_ref()
             .map(|p| p.to_string_lossy())
-            .unwrap_or_else(|| SCRATCH_BUFFER_NAME.into());
+            .unwrap_or_else(|| {
+                if context.doc.is_cmdwin {
+                    CMDWIN_BUFFER_NAME.into()
+                } else {
+                    SCRATCH_BUFFER_NAME.into()
+                }
+            });
         format!(" {} ", path)
     };
 
@@ -464,11 +470,16 @@ where
     F: Fn(&mut RenderContext<'a>, Span<'a>) + Copy,
 {
     let title = {
-        let path = context
-            .doc
-            .path()
-            .as_ref()
-            .map_or_else(|| SCRATCH_BUFFER_NAME.into(), |p| p.to_string_lossy());
+        let path = context.doc.path().as_ref().map_or_else(
+            || {
+                if context.doc.is_cmdwin {
+                    CMDWIN_BUFFER_NAME.into()
+                } else {
+                    SCRATCH_BUFFER_NAME.into()
+                }
+            },
+            |p| p.to_string_lossy(),
+        );
         format!(" {} ", path)
     };
 
@@ -509,7 +520,13 @@ where
         let path = rel_path
             .as_ref()
             .and_then(|p| p.file_name().map(|s| s.to_string_lossy()))
-            .unwrap_or_else(|| SCRATCH_BUFFER_NAME.into());
+            .unwrap_or_else(|| {
+                if context.doc.is_cmdwin {
+                    CMDWIN_BUFFER_NAME.into()
+                } else {
+                    SCRATCH_BUFFER_NAME.into()
+                }
+            });
         format!(" {} ", path)
     };
 

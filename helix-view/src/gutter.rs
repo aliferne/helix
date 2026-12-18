@@ -152,10 +152,12 @@ pub fn line_numbers<'doc>(
     let width = line_numbers_width(view, doc);
 
     let last_line_in_view = view.estimate_last_doc_line(doc);
+    let cmdwin = view.cmdwin_prefix.is_some();
 
     // Whether to draw the line number for the last line of the
     // document or not.  We only draw it if it's not an empty line.
-    let draw_last = text.line_to_byte(last_line_in_view) < text.len_bytes();
+    // The command-line window always numbers its last (empty) line.
+    let draw_last = cmdwin || text.line_to_byte(last_line_in_view) < text.len_bytes();
 
     let linenr = theme.get("ui.linenr");
     let linenr_select = theme.get("ui.linenr.selected");
@@ -166,6 +168,10 @@ pub fn line_numbers<'doc>(
 
     let line_number = editor.config().line_number;
     let mode = editor.mode;
+    // Vim's command-line window always uses relative numbering for
+    // non-current lines (hybrid with the absolute number on the cursor line).
+    let relative_numbers =
+        line_number == crate::editor::LineNumber::Relative || view.cmdwin_prefix.is_some();
 
     Box::new(
         move |line: usize, selected: bool, first_visual_line: bool, out: &mut String| {
@@ -173,12 +179,10 @@ pub fn line_numbers<'doc>(
                 write!(out, "{:>1$}", '~', width).unwrap();
                 Some(linenr)
             } else {
-                use crate::{document::Mode, editor::LineNumber};
+                use crate::document::Mode;
 
-                let relative = line_number == LineNumber::Relative
-                    && mode != Mode::Insert
-                    && is_focused
-                    && current_line != line;
+                let relative =
+                    relative_numbers && mode != Mode::Insert && is_focused && current_line != line;
 
                 let display_num = if relative {
                     current_line.abs_diff(line)
@@ -212,7 +216,8 @@ pub fn line_numbers<'doc>(
 fn line_numbers_width(view: &View, doc: &Document) -> usize {
     let text = doc.text();
     let last_line = text.len_lines().saturating_sub(1);
-    let draw_last = text.line_to_byte(last_line) < text.len_bytes();
+    let cmdwin = view.cmdwin_prefix.is_some();
+    let draw_last = cmdwin || text.line_to_byte(last_line) < text.len_bytes();
     let last_drawn = if draw_last { last_line + 1 } else { last_line };
     let digits = count_digits(last_drawn);
     let n_min = view.gutters.line_numbers.min_width;

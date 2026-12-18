@@ -60,6 +60,8 @@ const DEFAULT_TAB_WIDTH: usize = 4;
 pub const DEFAULT_LANGUAGE_NAME: &str = "text";
 
 pub const SCRATCH_BUFFER_NAME: &str = "[scratch]";
+/// Display name of the Vim-style command-line window (`q:`, `q/`, `q?`).
+pub const CMDWIN_BUFFER_NAME: &str = "[Command Line]";
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub enum Mode {
@@ -140,6 +142,8 @@ pub enum DocumentOpenError {
 
 pub struct Document {
     pub(crate) id: DocumentId,
+    /// Temporary Vim-style command-line window buffer (`q:`, `q/`, `q?`).
+    pub is_cmdwin: bool,
     text: Rope,
     selections: HashMap<ViewId, Selection>,
     view_data: HashMap<ViewId, ViewData>,
@@ -760,6 +764,7 @@ impl Document {
 
         Self {
             id: DocumentId::default(),
+            is_cmdwin: false,
             active_snippet: None,
             path: None,
             relative_path: OnceLock::new(),
@@ -2223,6 +2228,9 @@ impl Document {
     }
 
     pub fn display_name(&self) -> Cow<'_, str> {
+        if self.is_cmdwin {
+            return CMDWIN_BUFFER_NAME.into();
+        }
         self.relative_path()
             .map_or_else(|| SCRATCH_BUFFER_NAME.into(), |path| path.to_string_lossy())
     }

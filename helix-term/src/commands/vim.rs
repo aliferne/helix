@@ -1935,10 +1935,18 @@ fn vim_open_cmdwin(cx: &mut Context, kind: CmdwinKind) {
     let doc_id = cx
         .editor
         .new_scratch_document(Rope::from(history.join("\n")));
+    doc_mut!(cx.editor, &doc_id).is_cmdwin = true;
 
     let gutters = cx.editor.config().gutters.clone();
     let mut view = View::new(doc_id, gutters);
-    view.gutters.layout.clear();
+    // Vim's command-line window shows line numbers (relative to the cursor
+    // line when `line-number = "relative"`, and this window always uses
+    // relative numbering for non-current lines) without diagnostics/diff.
+    view.gutters.layout = vec![
+        helix_view::editor::GutterType::Spacer,
+        helix_view::editor::GutterType::LineNumbers,
+        helix_view::editor::GutterType::Spacer,
+    ];
     view.cmdwin_prefix = Some(cmdwin_prefix_char(kind));
     // +1 row for Helix's per-view statusline so the text area is 7 rows.
     view.fixed_height = Some(CMDWIN_CONTENT_HEIGHT + 1);

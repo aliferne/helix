@@ -64,7 +64,8 @@
   - 目的：修复 `ev`、`bv` 选中整个单词的问题，确保普通模式移动是 Vim 光标语义；`w/b/e/W/B/E/ge/gE/f/F/t/T` 在 `keymap/default.rs` 中均已改为这些命令。操作符系统内部的 motion 计算保持原有实现（已有测试通过）。
 - **命令/搜索历史窗口（`q:`/`q/`/`q?`，Vim 分屏形式）**：
   - `Editor.cmdwin: Option<CmdwinState>`（`helix-view/src/editor.rs`）记录 scratch doc、cmdwin view、来源 view/doc 和 `CmdwinKind::{Command,SearchForward,SearchBackward}`；新增 `Editor::new_scratch_document`。
-  - 视图/布局：`View::cmdwin_prefix: Option<char>`、`View::fixed_height: Option<u16>`；`View::gutter_offset` 为前缀列加 1 列并清空 cmdwin view 的普通 gutter；`ui/editor.rs::render_gutter` 在 gutter 左侧绘制 `:`/`/`/`?` 字符。`Tree::split_bottom` 在根布局底部插入全宽 Horizontal 子节点（把原根 children 包进保留原布局的 wrapper）；`Tree::recalculate` 的 Horizontal 布局支持固定高度（cmdwin `fixed_height = 7 文本行 + 1 状态栏 = 8`）；`Tree::remove` 在 cmdwin 视图移除后折叠 wrapper 恢复原根布局。
+  - 视图/布局：`View::cmdwin_prefix: Option<char>`、`View::fixed_height: Option<u16>`；`Document::is_cmdwin` + `CMDWIN_BUFFER_NAME = "[Command Line]"`（`display_name`、statusline 的 FileName/BaseName/AbsolutePath、bufferline 均显示 `[Command Line]`，不再与源 `[scratch]` 混淆）。`Tree::split_bottom` 在根布局底部插入全宽 Horizontal 子节点（把原根 children 包进保留原布局的 wrapper）；`Tree::recalculate` 的 Horizontal 布局支持固定高度（cmdwin `fixed_height = 7 文本行 + 1 状态栏 = 8`）；`Tree::remove` 在 cmdwin 视图移除后折叠 wrapper 恢复原根布局。
+  - 前缀与行号：cmdwin view gutter layout 为 `[Spacer, LineNumbers, Spacer]`（去掉 diagnostics/diff）；`ui/editor.rs::render_gutter` 在 gutter 最左绘制 `:`/`/`/`?` 字符（并计入 `gutter_offset`）。`gutter.rs::line_numbers` 对 `cmdwin_prefix.is_some()` 强制相对行号（Normal/Select 下非当前行显示距离，当前行显示绝对行号，等价 Vim `number relativenumber`），并让 cmdwin 的最后空行显示行号而非 `~`，`line_numbers_width` 按含最后空行的总行数计算宽度。
   - `vim_open_cmdwin` 读取 `:` 或 `/` 历史（`Registers::read` newest-first 反转为 oldest-first，末尾追加空行），创建 scratch doc + 新 View（清空 gutter、设置前缀列与固定高度）并 `tree.split_bottom`；原来 buffer/view 仍留在上方且 selection/scroll 不变；`editor.focus(cmdwin_view)` 把焦点交给 cmdwin，光标初始在最后空行。禁止嵌套（E1292）。
   - `<CR>`：Normal 模式 `ret => vim_cmdwin_execute`；Insert 模式 `ret => vim_insert_enter`（cmdwin 内执行，否则 `insert::insert_newline`）。q: 取当前行，关闭并删除 cmdwin view/scratch doc、恢复焦点后调用 `execute_command_line`；非空且不同于最近历史时 push 到 `:` 寄存器。q///q? 取当前行（不 trim，保留搜索空格），push `/` 历史、设置 `search_highlight`/`vim_search_pattern`（`(?i)` smart-case 规则同 `/`），再 `search_impl` 前/后向搜索。
   - 关闭：`cmdwin_close` → `finish_cmdwin` 关闭 cmdwin view、删除 scratch doc、聚焦 source view；Normal `<Esc>`、`<C-c>`（`vim_cancel`）、`q: 内 :q/:quit/:close/:exit/:xit`（`execute_command_line` 特判）、`<C-w>q`/`:close`（`wclose` 特判，关闭 cmdwin 窗口）均走关闭；Insert `<Esc>` 先回 Normal；Select 退出仍走 `vim_exit_visual`。
@@ -156,7 +157,7 @@
 
 ## 5. 已知限制与后续建议
 
-- `:normal` 仅实现常用子集；没有 `:s`、`:g`、`:r !cmd`、完整表达式、用户命令、脚本；`q:`/`q/`/`q?` 已实现，视觉为底部全宽 7 行文本 + 状态栏分屏、左 gutter 显示 `:`/`/`/`?` 前缀（非 buffer 文本），原 buffer 保留在上方。`:bc`/`:q`/`<Esc>` 等均清理 cmdwin 状态；在 cmdwin 中执行 `:e`/分屏等 Helix 窗口/缓冲区命令未像 Vim 一样报 E11，靠 `cmdwin_active`/close hooks 兜底清理。
+- `:normal` 仅实现常用子集；没有 `:s`、`:g`、`:r !cmd`、完整表达式、用户命令、脚本；`q:`/`q/`/`q?` 已实现，视觉为底部全宽 7 行文本 + 状态栏分屏、左 gutter 显示 `:`/`/`/`?` 前缀 + 相对行号，状态栏/缓冲区名 `[Command Line]`，原 buffer 保留在上方。`:bc`/`:q`/`<Esc>` 等均清理 cmdwin 状态；在 cmdwin 中执行 `:e`/分屏等 Helix 窗口/缓冲区命令未像 Vim 一样报 E11，靠 `cmdwin_active`/close hooks 兜底清理。
 - shell 终端交接仅 Unix 真实 tty；Windows/integration/重定向 stdio 回退为同步 pipe 捕获并写状态栏（无颜色/交互/流式）。`:range!`/`:pipe` 这类过滤器仍需要 stdin/stdout pipe，不走终端交接；交互 shell `:sh` 使用 `shell[0]`。终端交接与进程组/信号逻辑需要用户终端实际手测（integration 测试覆盖回退路径和 cmdwin buffer 行为）。
 - `:!` 非零退出码当前只让子进程直接输出错误，不额外显示 `shell returned N`；回退路径会用 error 状态显示。
 - `vim_search_pattern` 用 `(?i)` 内联存储 smart-case 状态；改 `smart_case` 配置后旧模式的内联 flag 不会自动重算，后续如要更精确可考虑存储 `(pattern, ignore_case)` 结构或在 n/N 重算。注意 `doc_search_highlights` 从 `search_highlight` 字符串重建正则时也会尊重内联 flag。

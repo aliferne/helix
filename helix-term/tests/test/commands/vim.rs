@@ -1085,8 +1085,37 @@ async fn vim_cmdwin_command_history() -> anyhow::Result<()> {
                     assert_eq!(view.id, state.view);
                     assert_eq!(doc.id(), state.doc);
                     assert_ne!(doc.id(), source_doc);
+                    assert!(app.editor.is_cmdwin_doc(doc.id()));
+                    assert!(!app.editor.is_cmdwin_doc(source_doc));
+                    assert_eq!(doc.display_name(), "[Command Line]");
+                    assert_eq!(
+                        app.editor.documents[&source_doc].display_name(),
+                        "[scratch]"
+                    );
                     assert_eq!(view.inner_area(doc).height, 7);
                     assert_eq!(doc.text().to_string(), "normal A;\n");
+
+                    // Line numbers are shown in the cmdwin gutter and use Vim's
+                    // hybrid relative numbering: non-current lines relative,
+                    // current line absolute.
+                    assert!(view.gutters().iter().any(|gutter| matches!(
+                        gutter,
+                        helix_view::editor::GutterType::LineNumbers
+                    )));
+                    let mut line_gutter = helix_view::editor::GutterType::LineNumbers.style(
+                        &app.editor,
+                        doc,
+                        view,
+                        &app.editor.theme,
+                        true,
+                    );
+                    let mut out = String::new();
+                    line_gutter(0, false, true, &mut out);
+                    assert_eq!(out.trim(), "1");
+                    out.clear();
+                    line_gutter(1, true, true, &mut out);
+                    assert_eq!(out.trim(), "2");
+
                     assert_eq!(
                         doc.selection(view.id)
                             .primary()

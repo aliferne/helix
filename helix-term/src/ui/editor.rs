@@ -25,7 +25,7 @@ use helix_core::{
 use helix_stdx::rope::{self, RopeSliceExt};
 use helix_view::{
     annotations::diagnostics::DiagnosticFilter,
-    document::{Mode, SCRATCH_BUFFER_NAME},
+    document::{Mode, CMDWIN_BUFFER_NAME, SCRATCH_BUFFER_NAME},
     editor::{CompleteAction, CursorShapeConfig},
     graphics::{Color, CursorKind, Modifier, Rect, Style},
     input::{KeyEvent, MouseButton, MouseEvent, MouseEventKind},
@@ -770,13 +770,15 @@ impl EditorView {
         let current_doc = view!(editor).doc;
 
         for doc in editor.documents() {
-            let fname = doc
-                .path()
-                .unwrap_or(&scratch)
-                .file_name()
-                .unwrap_or_default()
-                .to_str()
-                .unwrap_or_default();
+            let fname = if doc.is_cmdwin {
+                CMDWIN_BUFFER_NAME
+            } else {
+                doc.path()
+                    .unwrap_or(&scratch)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_default()
+            };
 
             let style = if current_doc == doc.id() {
                 bufferline_active

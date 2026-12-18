@@ -2385,6 +2385,11 @@ impl Editor {
         self.documents.get(&id)
     }
 
+    /// Whether `doc_id` is the temporary buffer of the command-line window.
+    pub fn is_cmdwin_doc(&self, doc_id: DocumentId) -> bool {
+        self.cmdwin.is_some_and(|state| state.doc == doc_id)
+    }
+
     #[inline]
     pub fn document_mut(&mut self, id: DocumentId) -> Option<&mut Document> {
         self.documents.get_mut(&id)

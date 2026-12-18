@@ -202,10 +202,15 @@ backward search history (search and backward search share the same history)
 in a Vim-style command-line window. Like Vim it is a full-width horizontal
 split at the very bottom of the screen, 7 text rows high (plus Helix's
 statusline), just above the command line, with `:`, `/` or `?` shown in a
-one-column gutter to the left of every line. The original buffer stays visible
-above it with its cursor and scroll position unchanged, while the command-line
-window contains an editable scratch buffer. The history is shown oldest first
-with an empty trailing line; the cursor starts on that last line. Like Vim:
+one-column gutter to the left of every line. It shows line numbers in a
+relative-numbering style (`number relativenumber` in Vim): the cursor line
+shows its absolute line number while other lines show their distance from it.
+Its statusline/bufferline name is `[Command Line]` (not `[scratch]`, which is
+reserved for ordinary Helix scratch buffers). The original buffer stays
+visible above it with its cursor and scroll position unchanged, while the
+command-line window contains an editable scratch buffer. The history is shown
+oldest first with an empty trailing line; the cursor starts on that last
+line. Like Vim:
 
 - `<CR>` in normal or insert mode executes the line under the cursor. For
   `q:` the line is executed as an Ex command against the original buffer; for

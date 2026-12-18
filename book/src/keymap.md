@@ -37,10 +37,10 @@
 > commands. `Ctrl-n`/`Ctrl-p`/`Ctrl-x`/`Ctrl-c` provide vim-multiple-cursors
 > style multi-cursor selection, and `q{reg}`/`@{reg}` record and replay macros.
 > `q:`/`q/`/`q?` open the command/search history in a 7-line full-width split
-> at the bottom (with `:`/`/`/`?` in the left gutter), like Vim's command-line
-> window; press `<CR>` on a line to execute it, `<Esc>` in normal mode or `:q`
-> closes it. `:!cmd`/`:sh` run shell commands on the real terminal instead of
-> a popup.
+> at the bottom (with `:`/`/`/`?` in the left gutter, relative line numbers,
+> and `[Command Line]` as its name), like Vim's command-line window; press
+> `<CR>` on a line to execute it, `<Esc>` in normal mode or `:q` closes it.
+> `:!cmd`/`:sh` run shell commands on the real terminal instead of a popup.
 > See [Migrating from Vim](./from-vim.md) for the full mapping table.
 
 ## Normal mode
