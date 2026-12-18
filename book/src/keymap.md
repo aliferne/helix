@@ -594,9 +594,9 @@ Keys to use within prompt, Remapping currently not supported.
 | -----                                       | -------------                                                           |
 | `Escape`, `Ctrl-c`                          | Close prompt                                                            |
 | `Alt-b`, `Ctrl-Left`                        | Backward a word                                                         |
-| `Ctrl-b`, `Left`                            | Backward a char                                                         |
+| `Ctrl-b`                                    | Backward a char (or move completion selection left when completions are shown) |
 | `Alt-f`, `Ctrl-Right`                       | Forward a word                                                          |
-| `Ctrl-f`, `Right`                           | Forward a char                                                          |
+| `Ctrl-f`                                    | Forward a char (or move completion selection right when completions are shown) |
 | `Ctrl-e`, `End`                             | Move prompt end                                                         |
 | `Ctrl-a`, `Home`                            | Move prompt start                                                       |
 | `Ctrl-w`, `Alt-Backspace`, `Ctrl-Backspace` | Delete previous word                                                    |
@@ -606,9 +606,16 @@ Keys to use within prompt, Remapping currently not supported.
 | `Backspace`, `Ctrl-h`, `Shift-Backspace`    | Delete previous char                                                    |
 | `Delete`, `Ctrl-d`                          | Delete next char                                                        |
 | `Ctrl-s`                                    | Insert a word under doc cursor, may be changed to Ctrl-r Ctrl-w later   |
-| `Ctrl-p`, `Up`                              | Select previous history                                                 |
-| `Ctrl-n`, `Down`                            | Select next history                                                     |
+| `Ctrl-p`                                    | Select previous history                                                 |
+| `Ctrl-n`                                    | Select next history                                                     |
+| `Up`                                        | Move completion selection up when completions are shown (otherwise previous history) |
+| `Down`                                      | Move completion selection down when completions are shown (otherwise next history) |
+| `Left`                                      | Move completion selection to the previous column when completions are shown (otherwise backward a char) |
+| `Right`                                     | Move completion selection to the next column when completions are shown (otherwise forward a char) |
 | `Ctrl-r`                                    | Insert the content of the register selected by following input char     |
-| `Tab`                                       | Select next completion item                                             |
-| `BackTab`                                   | Select previous completion item                                         |
 | `Enter`                                     | Open selected                                                           |
+
+When the completion box is visible, the arrow keys move the highlighted
+completion spatially (`Up`/`Down` through the column-major list, `Left`/`Right`
+between grid columns); `Tab` and `Shift-Tab` are not used for completion
+selection in prompts.

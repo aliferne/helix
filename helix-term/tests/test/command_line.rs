@@ -33,6 +33,61 @@ async fn prompt_reset_anchor() -> anyhow::Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn prompt_completion_arrow_navigation() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    for name in ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "f.txt"] {
+        std::fs::write(dir.path().join(name), "")?;
+    }
+    let prefix = format!(":e {}/", dir.path().display());
+
+    // Test backend is 120 columns wide and completion cells are at least 30
+    // columns, giving 4 columns; 6 completions are laid out column-major in 2
+    // rows: | a b | c d | e f |.
+    let mut app = AppBuilder::new().build()?;
+    let open = format!("{prefix}<tab><down><right><down><left><up><right><right><ret>");
+    test_key_sequences(
+        &mut app,
+        vec![(
+            // Tab no longer moves the completion selection, so `<down>`
+            // selects a.txt, then `<right>` moves to c.txt, `<down>` to
+            // d.txt, `<left>` to b.txt, `<up>` to a.txt and two `<right>`
+            // to e.txt.
+            Some(&open),
+            Some(&|app| {
+                let path = helix_view::doc!(app.editor)
+                    .path()
+                    .and_then(|path| path.file_name())
+                    .and_then(|name| name.to_str())
+                    .map(str::to_owned);
+                assert_eq!(path.as_deref(), Some("e.txt"));
+            }),
+        )],
+        false,
+    )
+    .await?;
+
+    // Up from an unselected completion list selects the last item.
+    let mut app = AppBuilder::new().build()?;
+    test_key_sequence(
+        &mut app,
+        Some(&format!("{prefix}<up><ret>")),
+        Some(&|app| {
+            assert_eq!(
+                helix_view::doc!(app.editor)
+                    .path()
+                    .and_then(|path| path.file_name())
+                    .and_then(|name| name.to_str()),
+                Some("f.txt")
+            );
+        }),
+        false,
+    )
+    .await?;
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn keymap_typable_uses_register() -> anyhow::Result<()> {
     let mut config = Config::default();
     config.keys.insert(

@@ -40,6 +40,10 @@ pub struct Prompt {
     // ---
     completion: Vec<Completion>,
     selection: Option<usize>,
+    // Grid layout of the completion box from the last render, used for
+    // spatial arrow-key navigation.
+    completion_cols: usize,
+    completion_rows: usize,
     history_register: Option<char>,
     history_pos: Option<usize>,
     completion_fn: CompletionFn,
@@ -62,6 +66,14 @@ pub enum PromptEvent {
 pub enum CompletionDirection {
     Forward,
     Backward,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CompletionMovement {
+    Up,
+    Down,
+    Left,
+    Right,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -96,6 +108,8 @@ impl Prompt {
             truncate_end: false,
             completion: Vec::new(),
             selection: None,
+            completion_cols: 1,
+            completion_rows: 1,
             history_register,
             history_pos: None,
             completion_fn: Box::new(completion_fn),
@@ -372,25 +386,60 @@ impl Prompt {
         self.recalculate_completion(cx.editor);
     }
 
-    pub fn change_completion_selection(&mut self, direction: CompletionDirection) {
+    fn select_completion(&mut self, index: usize) {
         if self.completion.is_empty() {
             return;
         }
-
-        let index = match direction {
-            CompletionDirection::Forward => self.selection.map_or(0, |i| i + 1),
-            CompletionDirection::Backward => {
-                self.selection.unwrap_or(0) + self.completion.len() - 1
-            }
-        } % self.completion.len();
-
+        let index = index.min(self.completion.len() - 1);
         self.selection = Some(index);
 
         let (range, item) = &self.completion[index];
-
         self.line.replace_range(range.clone(), &item.content);
-
         self.move_end();
+    }
+
+    fn move_completion_selection(&mut self, movement: CompletionMovement) {
+        let len = self.completion.len();
+        if len == 0 {
+            return;
+        }
+
+        let index = match (self.selection, movement) {
+            (None, CompletionMovement::Up | CompletionMovement::Left) => len - 1,
+            (None, CompletionMovement::Down | CompletionMovement::Right) => 0,
+            (Some(index), CompletionMovement::Up) => (index + len - 1) % len,
+            (Some(index), CompletionMovement::Down) => (index + 1) % len,
+            (Some(index), CompletionMovement::Left) => {
+                let rows = self.completion_rows.max(1);
+                let col = (index % (rows * self.completion_cols.max(1))) / rows;
+                if col > 0 {
+                    index - rows
+                } else {
+                    index
+                }
+            }
+            (Some(index), CompletionMovement::Right) => {
+                let rows = self.completion_rows.max(1);
+                let cols = self.completion_cols.max(1);
+                let page_size = rows * cols;
+                let page = index / page_size;
+                let local = index % page_size;
+                let col = local / rows;
+                let row = local % rows;
+                if col + 1 < cols {
+                    let target = page * page_size + (col + 1) * rows + row;
+                    if target < len {
+                        target
+                    } else {
+                        index
+                    }
+                } else {
+                    index
+                }
+            }
+        };
+
+        self.select_completion(index);
     }
 
     pub fn exit_selection(&mut self) {
@@ -425,6 +474,9 @@ impl Prompt {
             .div_ceil(cols)
             .min(10) // at most 10 rows (or less)
             .min(area.height.saturating_sub(1));
+
+        self.completion_cols = cols as usize;
+        self.completion_rows = height.max(1) as usize;
 
         let completion_area = Rect::new(
             area.x,
@@ -623,6 +675,32 @@ impl Component for Prompt {
             compositor.pop();
         })));
 
+        // When a completion box is shown, arrows move its selection instead of
+        // moving the cursor or cycling history.
+        if !self.completion.is_empty() {
+            let movement = if event == key!(Up) {
+                Some(CompletionMovement::Up)
+            } else if event == key!(Down) {
+                Some(CompletionMovement::Down)
+            } else if event == key!(Left) {
+                Some(CompletionMovement::Left)
+            } else if event == key!(Right) {
+                Some(CompletionMovement::Right)
+            } else {
+                None
+            };
+
+            if let Some(movement) = movement {
+                self.move_completion_selection(movement);
+                // if single completion candidate is a directory list content in completion
+                if self.completion.len() == 1 && self.line.ends_with(std::path::MAIN_SEPARATOR) {
+                    self.recalculate_completion(cx.editor);
+                }
+                (self.callback_fn)(cx, &self.line, PromptEvent::Update);
+                return EventResult::Consumed(None);
+            }
+        }
+
         match event {
             ctrl!('c') | key!(Esc) => {
                 (self.callback_fn)(cx, &self.line, PromptEvent::Abort);
@@ -717,18 +795,6 @@ impl Component for Prompt {
                 if let Some(register) = self.history_register {
                     self.change_history(cx, register, CompletionDirection::Forward);
                 }
-            }
-            key!(Tab) => {
-                self.change_completion_selection(CompletionDirection::Forward);
-                // if single completion candidate is a directory list content in completion
-                if self.completion.len() == 1 && self.line.ends_with(std::path::MAIN_SEPARATOR) {
-                    self.recalculate_completion(cx.editor);
-                }
-                (self.callback_fn)(cx, &self.line, PromptEvent::Update)
-            }
-            shift!(Tab) => {
-                self.change_completion_selection(CompletionDirection::Backward);
-                (self.callback_fn)(cx, &self.line, PromptEvent::Update)
             }
             ctrl!('q') => self.exit_selection(),
             ctrl!('r') => {

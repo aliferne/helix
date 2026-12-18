@@ -38,6 +38,7 @@ cargo test --offline -p helix-term --features integration --test integration \
 ## 当前功能速览
 - `helix-term/src/commands/vim.rs`：Vim operator-pending（`d/c/y/>/</gu/gU/g~/=` 等 + counts + text objects + `.` repeat）、`v/V/C-v` 可视模式（含块选 `I/A`、块选 `$` ragged-right）、`<C-n>/<C-p>/<C-x>/<C-c>` 多光标、`q{reg}`/`qA`/`@{reg}`/`@@` 宏、Vim `*/#` 词搜索及 `n/N`、单词/查找类普通模式移动（单光标语义）、**`q:`/`q/`/`q?` 命令/搜索历史窗口**（Vim 风格：底部全宽 7 行文本 + 状态栏的分屏，左列显示 `:`/`/`/`?` 前缀，并显示相对行号（当前行绝对、其它行相对距离），名称/状态栏显示 `[Command Line]` 而非 `[scratch]`，原 buffer 保留在上方；`<CR>` 执行/搜索，`<Esc>`/`<C-c>`/`:q` 关闭，`:bc` 等关闭 scratch 时自动清理状态）。
 - `helix-view` 视图/布局扩展：`View::cmdwin_prefix`、`View::fixed_height`；`Document::is_cmdwin` + `CMDWIN_BUFFER_NAME = "[Command Line]"`；`gutter.rs` 对 cmdwin 强制相对行号并给最后空行编号；`Tree::split_bottom` 在根布局底部插入全宽行，`Tree::recalculate` 的 Horizontal 布局支持固定高度，移除该视图时还原原根布局。
+- `helix-term/src/ui/prompt.rs`：命令行/prompt 补全菜单支持方向键：有补全时 `Up/Down` 按列主序上下循环移动选择，`Left/Right` 在当前页列间横向移动同一行；无补全时恢复原有光标/历史行为。Tab/S-Tab 不再用于 prompt 补全选择。
 - `helix-term/src/commands/typed.rs`：自定义 Ex 行范围解析、`:normal`（子集）、可视范围 Ex 命令、`:range!cmd` 过滤、`:!cmd`/`:sh`/`:w !cmd` 走真实终端交接。
 - `helix-term/src/terminal.rs` + `application.rs`：shell 命令终端交接请求队列；真实 tty 时 `restore_term` → 子进程 `inherit` stdio + 独立前台进程组 → 等待/按 Enter → `claim` 重绘；非 tty（integration/管道/Windows）回退 pipe 捕获并写入状态栏，不再用 popup 展示 shell 输出。
 - `helix-term/src/commands.rs` / `keymap/default.rs` / `ui/editor.rs` / `ui/mod.rs` / `helix-view/src/editor.rs`：键位映射、搜索高亮、普通模式只显示光标、`SearchConfig.smart_case` 默认 `false`、`search_highlight` 与独立 `vim_search_pattern`。
