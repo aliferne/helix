@@ -135,7 +135,7 @@
 - `helix-term/tests/test/commands/vim.rs`：24 个 Vim 集成测试，包括：
   `vim_default_keymap_bindings`、`vim_word_operators`、`vim_line_operators_and_counts`、`vim_text_objects`、`vim_case_operators`、`vim_indent_and_match_bracket`、`vim_visual_mode_operations`、`vim_dot_repeat`、`vim_visual_last_selection`、`vim_visual_textobject_aliases`、`vim_runtime_popup_hints`、`vim_search_case_and_highlight`、`vim_star_search_word`、`vim_normal_motions_use_cursor_semantics`、`vim_gc_comment_bindings`、`ex_visual_range_prefill_and_filter`、`ex_line_ranges_and_shell_filters`、`ex_normal_command_actions`、`vim_visual_line_and_block`、`vim_multi_cursor`、`vim_macros`、`vim_cmdwin_command_history`、`vim_cmdwin_search_history`、`vim_cmdwin_bindings`。
 - 受键位/语义变化影响的 Helix 自带测试已适配（Space 菜单改 `Alt-Space`、注释 `gcc`、宏语法、Esc 折叠选区、insert 测试等）；后续改键位时注意 `helix-term/tests/test/commands/insert.rs`、`movement.rs`、`splits.rs`、`write.rs`、`commands.rs` 等。
-- Prompt 补全菜单交互（`helix-term/src/ui/prompt.rs`）：记录最近一次渲染的网格 `completion_cols`/`completion_rows`；有补全列表时 `Up`/`Down` 在列主序列表上下循环移动选中项，`Left`/`Right` 在当前页按列横向移动同一行；无补全时保留原有 `Up`/`Down` 历史、`Left`/`Right` 光标移动；`Tab`/`Shift-Tab` 不再用于 prompt 补全选择。新增集成测试 `prompt_completion_arrow_navigation`（`tests/test/command_line.rs`），文档更新在 `book/src/keymap.md` Prompt 表格。
+- Prompt 补全菜单交互（`helix-term/src/ui/prompt.rs`）：记录最近一次渲染的网格 `completion_cols`/`completion_rows`；有补全列表时 `Up`/`Down` 在列主序列表上下循环移动选中项，`Left`/`Right` 在当前页按列横向移动同一行；无补全时保留原有 `Up`/`Down` 历史、`Left`/`Right` 光标移动；`Tab`/`Shift-Tab` 仍保留逐项选择补全。新增集成测试 `prompt_completion_arrow_navigation`（`tests/test/command_line.rs`，覆盖方向键空间移动及 Tab/Shift-Tab 逐项循环），文档更新在 `book/src/keymap.md` Prompt 表格。
 
 ## 4. 重要取舍与决策记录
 

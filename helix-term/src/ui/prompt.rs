@@ -796,6 +796,21 @@ impl Component for Prompt {
                     self.change_history(cx, register, CompletionDirection::Forward);
                 }
             }
+            key!(Tab) => {
+                self.move_completion_selection(CompletionMovement::Down);
+                // if single completion candidate is a directory list content in completion
+                if self.completion.len() == 1 && self.line.ends_with(std::path::MAIN_SEPARATOR) {
+                    self.recalculate_completion(cx.editor);
+                }
+                (self.callback_fn)(cx, &self.line, PromptEvent::Update)
+            }
+            shift!(Tab) => {
+                self.move_completion_selection(CompletionMovement::Up);
+                if self.completion.len() == 1 && self.line.ends_with(std::path::MAIN_SEPARATOR) {
+                    self.recalculate_completion(cx.editor);
+                }
+                (self.callback_fn)(cx, &self.line, PromptEvent::Update)
+            }
             ctrl!('q') => self.exit_selection(),
             ctrl!('r') => {
                 self.completion = cx

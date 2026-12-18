@@ -613,9 +613,10 @@ Keys to use within prompt, Remapping currently not supported.
 | `Left`                                      | Move completion selection to the previous column when completions are shown (otherwise backward a char) |
 | `Right`                                     | Move completion selection to the next column when completions are shown (otherwise forward a char) |
 | `Ctrl-r`                                    | Insert the content of the register selected by following input char     |
+| `Tab`                                       | Select next completion item                                             |
+| `BackTab`                                   | Select previous completion item                                         |
 | `Enter`                                     | Open selected                                                           |
 
-When the completion box is visible, the arrow keys move the highlighted
+When the completion box is visible, the arrow keys also move the highlighted
 completion spatially (`Up`/`Down` through the column-major list, `Left`/`Right`
-between grid columns); `Tab` and `Shift-Tab` are not used for completion
-selection in prompts.
+between grid columns), while `Tab`/`Shift-Tab` cycle sequentially.

@@ -44,14 +44,13 @@ async fn prompt_completion_arrow_navigation() -> anyhow::Result<()> {
     // columns, giving 4 columns; 6 completions are laid out column-major in 2
     // rows: | a b | c d | e f |.
     let mut app = AppBuilder::new().build()?;
-    let open = format!("{prefix}<tab><down><right><down><left><up><right><right><ret>");
+    let open = format!("{prefix}<down><right><down><left><up><right><right><ret>");
     test_key_sequences(
         &mut app,
         vec![(
-            // Tab no longer moves the completion selection, so `<down>`
-            // selects a.txt, then `<right>` moves to c.txt, `<down>` to
-            // d.txt, `<left>` to b.txt, `<up>` to a.txt and two `<right>`
-            // to e.txt.
+            // `<down>` selects a.txt, then `<right>` moves to c.txt,
+            // `<down>` to d.txt, `<left>` to b.txt, `<up>` to a.txt and two
+            // `<right>` to e.txt.
             Some(&open),
             Some(&|app| {
                 let path = helix_view::doc!(app.editor)
@@ -71,6 +70,41 @@ async fn prompt_completion_arrow_navigation() -> anyhow::Result<()> {
     test_key_sequence(
         &mut app,
         Some(&format!("{prefix}<up><ret>")),
+        Some(&|app| {
+            assert_eq!(
+                helix_view::doc!(app.editor)
+                    .path()
+                    .and_then(|path| path.file_name())
+                    .and_then(|name| name.to_str()),
+                Some("f.txt")
+            );
+        }),
+        false,
+    )
+    .await?;
+
+    // Tab / Shift-Tab still cycle the completion selection sequentially.
+    let mut app = AppBuilder::new().build()?;
+    test_key_sequence(
+        &mut app,
+        Some(&format!("{prefix}<tab><tab><ret>")),
+        Some(&|app| {
+            assert_eq!(
+                helix_view::doc!(app.editor)
+                    .path()
+                    .and_then(|path| path.file_name())
+                    .and_then(|name| name.to_str()),
+                Some("b.txt")
+            );
+        }),
+        false,
+    )
+    .await?;
+
+    let mut app = AppBuilder::new().build()?;
+    test_key_sequence(
+        &mut app,
+        Some(&format!("{prefix}<S-tab><ret>")),
         Some(&|app| {
             assert_eq!(
                 helix_view::doc!(app.editor)
